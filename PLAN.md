@@ -22,3 +22,6 @@ After 1.4.0 is checked on the camera.
 - START ALL / STOP ALL; stopping needs a hold. Lock against stray touches while recording.
 - Other bodies: Pocket 4 and 4 Pro, Nano, Action 6 (fixed: no arrows, only picture, exposure, record).
   Upstream recorded Pocket 4 Pro, Pocket 3 and Nano together; Action 6 is unchecked on hardware.
+
+Layout for the iPhone held upright: drawn on 2026-12-26, waiting for remarks.
+The other camera's window sits under the picture, never on it: camera 2 at the right, camera 1 at the left.
