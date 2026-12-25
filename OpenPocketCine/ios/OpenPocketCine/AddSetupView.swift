@@ -82,7 +82,7 @@ private struct PocketSetupDestination: View {
 /// This app's brand words and DJI services for OpenCine's station-network wizard.
 enum PocketStationNetwork {
     static let brand = StationNetworkBrand(
-        appName: "OpenPocketCine", cameraFamily: "Osmo", cameraNetworkPrefix: "osmo")
+        appName: "Mimono", cameraFamily: "Osmo", cameraNetworkPrefix: "osmo")
 
     static var services: StationNetworkServices {
         StationNetworkServices(

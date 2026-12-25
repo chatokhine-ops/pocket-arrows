@@ -35,7 +35,7 @@ struct MediaLibraryView: View {
     }
     var body: some View {
         MonitorOperatorCatalogScreen(library: library,
-            brand: session.connectedCamera?.name ?? "OpenPocketCine", safeArea: safeArea,
+            brand: session.connectedCamera?.name ?? "Mimono", safeArea: safeArea,
             sourceAvailable: isLive, operations: operations,
             colorChoices: ColorMode.allCases.map { .init(id: String($0.rawValue), label: $0.label) },
             resolutionLevels: MediaClipPresentation.resolutionLevels,

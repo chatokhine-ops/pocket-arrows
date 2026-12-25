@@ -8,7 +8,7 @@ struct WatcherWiFiCodeSheet: View {
 
     var body: some View {
         WatcherWiFiCodeView(
-            appName: "OpenPocketCine", ssid: model.session.joinedSSID,
+            appName: "Mimono", ssid: model.session.joinedSSID,
             joinCode: model.session.watcherWiFiJoinCode, isLive: model.isLive)
     }
 }

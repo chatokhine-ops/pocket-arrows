@@ -25,7 +25,7 @@ struct SettingsRootView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        MonitorOperatorSettingsScreen(shell: model.shell, brand: "OpenPocketCine",
+        MonitorOperatorSettingsScreen(shell: model.shell, brand: "Mimono",
             preferences: OperatorPrefs.common, display: OperatorPrefs.display, assist: model.assist,
             library: model.session.mediaLibrary, operatorSession: model.operatorSession,
             configuration: configuration.withCameraPresets(model.cameraPresets)
@@ -64,7 +64,7 @@ struct SettingsRootView: View {
     private var configuration: MonitorOperatorSettingsConfiguration<MonitorLUTLooks> {
         let transfer = model.monitorTransfer ?? model.monitorColorMode.map(MonitorTransfer.init) ?? .rec709
         return .init(safeArea: safeArea, phase: model.session.phase.label, isLive: model.isLive,
-            sharingSubtitle: MonitorSettingsCopy.sharingSubtitle(app: "OpenPocketCine"),
+            sharingSubtitle: MonitorSettingsCopy.sharingSubtitle(app: "Mimono"),
             close: closeSettings,
             disconnect: {
                 model.settingsAccount.retire()
@@ -93,7 +93,7 @@ struct SettingsRootView: View {
             support: support,
             information: .init(theme: "DJI Black", protocolName: "DUML / BLE + Wi-Fi", version: Self.appVersionText,
                 themeHelp: SettingsHelpCopy.themeHelp, protocolHelp: "Camera control speaks DUML over Bluetooth and the camera's Wi-Fi. No DJI SDK is bundled or required.",
-                versionHelp: MonitorSettingsCopy.versionHelp(app: "OpenPocketCine")))
+                versionHelp: MonitorSettingsCopy.versionHelp(app: "Mimono")))
     }
 
     private func feedback() { OperatorSettingsHaptics.selection(enabled: model.hapticsEnabled) }
@@ -193,7 +193,7 @@ struct SettingsRootView: View {
     private func browserDestination(_ id: String, _ title: String, _ url: URL?) -> MonitorSettingsBrowserDestination? {
         url.map {
             .init(id: id, title: title, url: $0,
-                confirmationMessage: MonitorSettingsCopy.browserConfirmation(title: title, app: "OpenPocketCine"))
+                confirmationMessage: MonitorSettingsCopy.browserConfirmation(title: title, app: "Mimono"))
         }
     }
     static var appVersionText: String { MonitorSettingsAppInformation.version() }
