@@ -303,10 +303,7 @@ public struct MonitorLutPackFetchError: Error, Equatable, Sendable {
                         secondary: (closeLabel, onClose))
                 }
                 Button(action: onClose) {
-                    MonitorIcon.x.frame(width: 18, height: 18)
-                        .foregroundStyle(MonitorTheme.text)
-                        .frame(width: 44, height: 44)
-                        .background(MonitorTheme.raised, in: RoundedRectangle(cornerRadius: 12))
+                    MonitorCloseMark(size: 36)
                 }
                 .buttonStyle(.monitorTapTarget)
                 .accessibilityLabel(closeLabel)

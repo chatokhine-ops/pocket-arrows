@@ -194,11 +194,7 @@
                     .foregroundStyle(GyroPalette.body)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: actions.dismissTip) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(GyroPalette.overline)
-                        .frame(width: 32, height: 32)
-                        .contentShape(Rectangle())
+                    MonitorCloseMark(size: 28)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(GyroCopy.dismissTip)

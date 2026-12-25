@@ -180,9 +180,8 @@
                         .accessibilityValue(helpVisible.wrappedValue ? localized("On") : localized("Off"))
                 }
                 Button(action: onClose) {
-                    MonitorIcon.x.frame(width: 14, height: 14)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(MonitorButtonStyle()).foregroundStyle(MonitorTheme.secondary)
+                    MonitorCloseMark()
+                }.buttonStyle(MonitorButtonStyle())
                     .padding(.vertical, compactHeader ? -11 : 0)
                     .accessibilityLabel(localized("Close \(title)"))
                     .accessibilityIdentifier(closeIdentifier)

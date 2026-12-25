@@ -78,11 +78,7 @@
                 Button {
                     action(.close)
                 } label: {
-                    MonitorIcon.x.frame(width: 11.4, height: 11.4).foregroundStyle(
-                        MonitorTheme.text
-                    )
-                    .frame(width: 30, height: 30).background(MonitorTheme.surface, in: Circle())
-                    .overlay(Circle().stroke(MonitorTheme.border, lineWidth: 1))
+                    MonitorCloseMark()
                 }
                 .buttonStyle(MonitorSettingsButtonStyle()).accessibilityLabel(localized("Close"))
                 .accessibilityIdentifier("monitor.share.close")

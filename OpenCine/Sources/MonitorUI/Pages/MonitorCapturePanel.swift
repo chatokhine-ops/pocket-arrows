@@ -114,10 +114,7 @@
                         .accessibilityLabel(subtitle)
                     if kind.showsClose {
                         Button(action: close) {
-                            MonitorIcon.x.frame(width: 13, height: 13)
-                                .foregroundStyle(MonitorTheme.edrMuted(gain: hdrGain))
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
+                            MonitorCloseMark(size: 28)
                         }
                         .buttonStyle(MonitorButtonStyle())
                         .padding(-11)

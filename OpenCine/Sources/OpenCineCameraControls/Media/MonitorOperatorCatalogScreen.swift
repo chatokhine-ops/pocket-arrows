@@ -302,7 +302,7 @@ private struct MonitorOperatorCatalogContent<Payload: Sendable, Thumbnail: View>
                         .foregroundStyle(MonitorTheme.muted)
                     Spacer()
                     Button { gallery.dismissFilter(admitted: id) } label: {
-                        MonitorIcon.x.frame(width: 10, height: 10).frame(width: 26, height: 26).glassCircle(interactive: true)
+                        MonitorCloseMark()
                     }.buttonStyle(.monitorTapTarget).accessibilityLabel(localized("Close filters"))
                 }
                 ScrollView { filterForm(snapshot, admitted: id) }.monitorScrollFade()

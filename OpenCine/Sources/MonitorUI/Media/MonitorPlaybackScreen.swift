@@ -592,7 +592,7 @@
                     Button {
                         isConformPresented = false
                     } label: {
-                        MonitorIcon.x.frame(width: 12, height: 12).frame(width: 44, height: 44)
+                        MonitorCloseMark()
                     }.buttonStyle(MonitorButtonStyle()).accessibilityLabel(
                         MonitorPlaybackCopy.closeConformPreview)
                 }

@@ -59,11 +59,7 @@ public struct MonitorLegalDocumentScreen: View {
                 .padding(.trailing, OperatorPanelMetrics.trailingPadding(safeArea: insets))
                 .padding(.bottom, OperatorPanelMetrics.bottomPadding(safeArea: insets))
                 Button(action: onClose) {
-                    MonitorIcon.x
-                        .frame(width: OperatorPanelMetrics.closeSize * 0.38, height: OperatorPanelMetrics.closeSize * 0.38)
-                        .foregroundStyle(MonitorTheme.text)
-                        .frame(width: OperatorPanelMetrics.closeSize, height: OperatorPanelMetrics.closeSize)
-                        .glassCircle(interactive: true)
+                    MonitorCloseMark(size: 36)
                 }
                 .buttonStyle(.monitorTapTarget)
                 .accessibilityLabel(localized("Close"))

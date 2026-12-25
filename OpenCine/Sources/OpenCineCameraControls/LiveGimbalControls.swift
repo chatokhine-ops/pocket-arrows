@@ -66,11 +66,7 @@
 
         public var body: some View {
             Button(action: action) {
-                MonitorIcon.x
-                    .frame(width: size * 0.38, height: size * 0.38)
-                    .foregroundStyle(Palette.text)
-                    .frame(width: size, height: size)
-                    .glassCircle(interactive: true)
+                MonitorCloseMark(size: size).frame(width: size, height: size)
             }
             .buttonStyle(.monitorTapTarget)
             .accessibilityLabel(localized("Close"))
