@@ -38,7 +38,7 @@ jobs:
         run: |
           mkdir -p out/Payload
           cp -R "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/OpenPocketCine.app" out/Payload/
-          cd out && zip -qry PocketArrows.ipa Payload && ls -lh PocketArrows.ipa
+          cd out && zip -qry Mimono.ipa Payload && ls -lh Mimono.ipa
       - name: Keep the build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,4 +50,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/PocketArrows.ipa --target "$GITHUB_SHA" --title "Pocket Arrows" --notes "Build $GITHUB_SHA"
+          gh release create latest out/Mimono.ipa --target "$GITHUB_SHA" --title "Mimono" --notes "Build $GITHUB_SHA"

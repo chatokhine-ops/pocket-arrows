@@ -1159,7 +1159,7 @@ struct LinkExperience: View {
 
     var body: some View {
         AppShell(
-            model: model.shell, brand: ShellBrand(name: "OpenPocketCine"),
+            model: model.shell, brand: ShellBrand(name: "Mimono"),
             actions: ShellActions(
                 diagnostics: {
                     switch DiagnosticCenter.shared.beginShare(session: model.session) {

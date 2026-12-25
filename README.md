@@ -1,4 +1,4 @@
-# Pocket Arrows
+# Mimono
 
 Приложение для управления DJI Osmo Pocket 3 с iPhone стрелками вместо джойстика.
 
