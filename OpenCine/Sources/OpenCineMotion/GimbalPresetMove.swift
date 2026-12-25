@@ -59,9 +59,7 @@ public struct GimbalPresetMove: Equatable, Sendable {
             let past = samples.last { now - $0.t >= GimbalPresetMove.latency }?.plan ?? from
             let error = past - live
             let way = travel < 0 ? -1.0 : 1.0
-            // Gently: reports come late and uneven, and a strong pull toward them shows as a tremble.
-            let pull = 0.5 + abs(travel * shareRate) * 0.15
-            var wanted = travel * shareRate + min(max(0.5 * error, -pull), pull)
+            var wanted = travel * shareRate + min(max(error, -10), 10)
             // On the way it slows down or speeds up, but never turns back.
             if wanted * way < 0 { wanted = 0 }
             if over {
@@ -83,7 +81,7 @@ public struct GimbalPresetMove: Equatable, Sendable {
             let pushes = samples.filter { now - $0.t >= 0.14 && now - $0.t <= 0.34 }.map(\.push)
             let push = pushes.isEmpty ? 0 : pushes.reduce(0, +) / Double(pushes.count)
             if !over, abs(rate) > 1, rate * way > 0, push > motor.idleThrow + 0.006 {
-                motor.fullRate += (abs(rate) / (push - motor.idleThrow) - motor.fullRate) * 0.04
+                motor.fullRate += (abs(rate) / (push - motor.idleThrow) - motor.fullRate) * 0.08
                 motor = motor.sane
             }
 
