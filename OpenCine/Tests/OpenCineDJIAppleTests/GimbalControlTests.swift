@@ -78,6 +78,7 @@ struct DJIAppleGimbalControlTests {
         var gimbalStartCountdown: Int?
         var gimbalPoseViewFlip = false
         var gimbalPoseInvertPan = false
+        var gimbalCalibration = GimbalCalibration()
         var gimbalLimitPulse: UInt = 0
         var gimbalLimitContact: GimbalLimitWatch.Contact = []
         var gimbalLimitPanSign = 0.0
@@ -645,5 +646,40 @@ struct DJIAppleGimbalControlTests {
         host.gimbal.performDoubleTap()
         #expect(host.controlNote == WorldLevelSnap.noLevelData)
         #expect(host.link.sent.isEmpty)
+    }
+
+    /// The bytes and the replies are the Mimo capture of 2026-12-25 on a Pocket 3.
+    @Test func calibrationSendsMimosCommandOnceAndHoldsTheGimbal() async {
+        let host = Host()
+        host.cameraModel = CameraModel.resolve(modelId: 0x0020, name: nil)
+        host.status.isRecording = true
+        host.gimbal.calibrate()
+        #expect(host.gimbal.calibrationBlock == "Stop recording first.")
+        #expect(!host.gimbalCalibration.isRunning)
+        host.status.isRecording = false
+        #expect(host.gimbal.calibrationBlock == nil)
+        host.gimbal.calibrate()
+        host.gimbal.calibrate()
+        for _ in 0..<20 { await Task.yield() }
+        let sent = host.link.untracked.filter { $0.cmdId == 0x08 }
+        #expect(sent.count == 1)
+        #expect(sent.first?.receiver == 0x28)
+        #expect(sent.first?.flags == 0x40)
+        #expect(sent.first?.payload == [0])
+        host.gimbal.updateStick(x: 1, y: 0)
+        host.gimbal.recenter()
+        #expect(host.link.sticks.isEmpty && host.link.sent.isEmpty)
+        func reply(_ cmd: UInt8, _ flags: UInt8, _ payload: [UInt8]) {
+            host.gimbal.noteCalibration(Duml.Frame(
+                sender: 0x28, receiver: 0x02, seq: 1, flags: flags, cmdSet: 0x04, cmdId: cmd, payload: payload))
+        }
+        reply(0x08, 0x80, [0])
+        reply(0x30, 0, [0x28, 1])
+        #expect(host.gimbalCalibration.percent == 40)
+        reply(0x30, 0, [0x64, 0])
+        #expect(host.gimbalCalibration.phase == .finished)
+        #expect(host.controlNote == "Gimbal calibrated")
+        host.gimbal.updateStick(x: 1, y: 0)
+        #expect(!host.link.sticks.isEmpty)
     }
 }

@@ -344,6 +344,7 @@ final class CameraSession {
     private(set) var gimbalControlSceneActive = true
     /// Pose-only stick invert (TT180). Shell XORs MIRROR assist.
     var gimbalPoseInvertPan = false
+    var gimbalCalibration = GimbalCalibration()
     /// Increments on a rising-edge gimbal-limit contact. Shell plays haptics.
     var gimbalLimitPulse: UInt = 0
     var gimbalLimitContact: GimbalLimitWatch.Contact = []
@@ -4657,6 +4658,7 @@ final class CameraSession {
         if !isMultiviewControlsOnly, frame.cmdSet == 0x02, frame.cmdId == 0x89 {
             subjectTracking.receiveLivePush(frame.payload)
         }
+        if frame.cmdSet == 0x04 { gimbal.noteCalibration(frame) }
         _ = CameraStatusDecoder.apply(
             frame, to: &cameraReportedCapture, model: connectedCamera?.model)
         controlSeam?.sessionDidChange()

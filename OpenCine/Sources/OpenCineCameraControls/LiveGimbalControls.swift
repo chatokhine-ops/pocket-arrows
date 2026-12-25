@@ -37,6 +37,10 @@
         var gimbalSpeed: GimbalSpeed { get }
         var gimbalRamp: GimbalRamp { get set }
         var gimbalDoubleTap: GimbalDoubleTap { get set }
+        var gimbalCalibration: GimbalCalibration { get }
+        /// Why the gimbal cannot calibrate now; nil when it can.
+        var gimbalCalibrationBlock: String? { get }
+        func calibrateGimbal()
         func setGimbalMode(_ mode: GimbalMode)
         func setGimbalSpeed(_ speed: GimbalSpeed)
         func setGimbalWaypoint(_ slot: GimbalWaypointSlot)

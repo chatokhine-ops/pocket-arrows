@@ -2,6 +2,7 @@
     import MonitorPresentation
     import MonitorUI
     import OpenCineCameraVocabulary
+    import OpenCineMotion
     import SwiftUI
 
     private enum GimbalSettingsTab: String, CaseIterable {
@@ -21,6 +22,7 @@
         var cluster: GimbalCluster
         @State private var tab = GimbalSettingsTab.mode
         @State private var appeared = false
+        @State private var confirmsCalibration = false
         @State private var interactionRevision: UInt64 = 0
 
         public init(layout: LiveMonitorLayout, cluster: GimbalCluster) {
@@ -99,12 +101,7 @@
             } footer: {
                 // Phone Control and Motion Control send absolute angles, which this build never does;
                 // the saved positions on the live view replace them.
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: "Gimbal calibration").font(MonitorTheme.font(11, weight: .semibold))
-                    Text(verbatim: "Put the camera on a flat, steady surface. On its screen swipe down, open Settings, then Gimbal Calibration.")
-                        .font(MonitorTheme.font(10)).foregroundStyle(MonitorTheme.muted)
-                }
-                .foregroundStyle(MonitorTheme.secondary).padding(12)
+                calibration
             }
             .onAppear { appeared = true }
             .onDisappear {
@@ -117,26 +114,46 @@
             .onChange(of: canApply) { _, _ in interactionRevision &+= 1 }
         }
 
-        private func editorButton(_ title: String, id: String, start: @escaping () -> Void) -> some View {
-            Button {
-                guard canPresentEditor else { return }
-                model.liveGimbalPanel = .editor
-                start()
-            } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(
-                            MonitorTheme.font(11, weight: .semibold))
-                        Text("Experimental", bundle: .module).font(MonitorTheme.font(9)).foregroundStyle(
-                            MonitorTheme.muted)
+        /// The camera's own calibration, with its progress. Never while recording.
+        @ViewBuilder private var calibration: some View {
+            let run = model.gimbalCalibration
+            let block = model.gimbalCalibrationBlock
+            VStack(alignment: .leading, spacing: 8) {
+                if run.isRunning {
+                    Text(verbatim: "Calibrating… \(run.percent)%").font(MonitorTheme.font(12, weight: .semibold))
+                    ProgressView(value: Double(run.percent), total: 100).tint(.white)
+                    Text(verbatim: "Do not touch the camera.")
+                        .font(MonitorTheme.font(10)).foregroundStyle(MonitorTheme.muted)
+                } else {
+                    Button { confirmsCalibration = true } label: {
+                        Text(verbatim: "CALIBRATE GIMBAL").font(MonitorTheme.font(12, weight: .semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    Spacer(minLength: 2)
-                    MonitorIcon.chevronRight.frame(width: 11, height: 11)
+                    .buttonStyle(MonitorButtonStyle())
+                    .disabled(block != nil || !canPresentEditor)
+                    .opacity(block == nil ? 1 : 0.45)
+                    .accessibilityIdentifier("gimbal.calibrate")
+                    Text(verbatim: calibrationHint(run, block: block))
+                        .font(MonitorTheme.font(10)).foregroundStyle(MonitorTheme.muted)
                 }
-                .foregroundStyle(MonitorTheme.secondary).padding(12)
-                .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-            }.buttonStyle(MonitorButtonStyle())
-                .accessibilityIdentifier(id)
+            }
+            .foregroundStyle(MonitorTheme.secondary).padding(12)
+            .alert(Text(verbatim: "Calibrate gimbal?"), isPresented: $confirmsCalibration) {
+                Button { model.calibrateGimbal() } label: { Text(verbatim: "Calibrate") }
+                Button(role: .cancel) {} label: { Text(verbatim: "Cancel") }
+            } message: {
+                Text(verbatim: "Stand the camera on a flat, steady surface and let go of it. The head will move by itself.")
+            }
+        }
+
+        private func calibrationHint(_ run: GimbalCalibration, block: String?) -> String {
+            if let block { return block }
+            switch run.phase {
+            case .finished: return "Done. The gimbal is calibrated."
+            case .failed(let reason): return reason
+            case .idle, .running: return "Stand the camera on a flat, steady surface."
+            }
         }
 
         private func drum<T: Equatable>(

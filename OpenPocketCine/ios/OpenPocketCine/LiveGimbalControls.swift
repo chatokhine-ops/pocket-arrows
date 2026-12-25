@@ -24,6 +24,12 @@ extension AppModel: GimbalPanelHost {
     var gimbalMovePaused: Bool { session.gimbalMovePaused }
     var gimbalMoveCanPause: Bool { session.gimbalMoveCanPause }
     var gimbalStartCountdown: Int? { session.gimbalStartCountdown }
+    var gimbalCalibration: GimbalCalibration { session.gimbalCalibration }
+    var gimbalCalibrationBlock: String? { session.gimbal.calibrationBlock }
+    func calibrateGimbal() {
+        session.cancelSubjectTracking()
+        session.gimbal.calibrate()
+    }
     var gimbalMode: GimbalMode { session.gimbalMode }
     var gimbalSpeed: GimbalSpeed { session.gimbalSpeed }
     func setGimbalSpeed(_ speed: GimbalSpeed) { session.gimbal.setSpeed(speed) }

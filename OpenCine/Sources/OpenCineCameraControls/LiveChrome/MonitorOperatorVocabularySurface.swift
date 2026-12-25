@@ -326,6 +326,7 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
             let stick = a.rect(a.cluster.stick)
             let panel = LiveMoveSpeedPanel<Host, Host.Palette>.size
             let drives = !a.locked && !host.coverOpen && a.interactive && !a.capturePresented
+                && !host.gimbalCalibration.isRunning
             MovablePanel(name: "speeds", base: CGRect(x: stick.maxX - max(stick.width, 118) - 10 - panel.width, y: stick.maxY - 64 - panel.height,
                 width: panel.width, height: panel.height), viewport: a.layout.viewport) { handle in
                 LiveMoveSpeedPanel<Host, Host.Palette>(host: host, enabled: drives, showsZoom: a.source.zoom == true, handle: handle)

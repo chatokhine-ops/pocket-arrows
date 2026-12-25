@@ -71,6 +71,7 @@ extension GimbalWaypoint {
     var gimbalStartCountdown: Int? { get set }
     var gimbalPoseViewFlip: Bool { get set }
     var gimbalPoseInvertPan: Bool { get set }
+    var gimbalCalibration: GimbalCalibration { get set }
     var gimbalLimitPulse: UInt { get set }
     var gimbalLimitContact: GimbalLimitWatch.Contact { get set }
     var gimbalLimitPanSign: Double { get set }
@@ -144,6 +145,7 @@ extension DjiAppleGimbalHost {
     private var modeFromAttitude = false
     private var headTargetLog = HeadTargetLog()
     private var nativeMoveToken: UInt64?
+    private var calibrationTask: Task<Void, Never>?
 
     public init(
         host: any DjiAppleGimbalHost,
@@ -283,7 +285,7 @@ extension DjiAppleGimbalHost {
         assistMirror: Bool = false, linear: Bool = false,
         mapping: GimbalStick.Mapping = .defaults
     ) {
-        guard let host, !host.isLocked else { return }
+        guard let host, !host.isLocked, !host.gimbalCalibration.isRunning else { return }
         guard host.gimbalLink != nil else { return }
         guard host.isLivePhase, host.gimbalControlSceneActive, !host.isFeedWarming,
             !host.sessionRecovery.isRecovering
@@ -436,7 +438,7 @@ extension DjiAppleGimbalHost {
     /// Stick double-tap (hardware joystick). Wire is Mimo's recenter button:
     /// `0x04/0x4C` `FE 08`. Mimo has no stick double-tap.
     public func recenter() {
-        guard let host, !host.isLocked, host.gimbalLink != nil else { return }
+        guard let host, !host.isLocked, !host.gimbalCalibration.isRunning, host.gimbalLink != nil else { return }
         worldLevelSnap = nil
         takeOver()
         let frame = Commands.gimbalRecenter()
@@ -449,7 +451,7 @@ extension DjiAppleGimbalHost {
 
     /// Stick triple-tap. `FE 09` is a 180.
     public func flip() {
-        guard let host, !host.isLocked, host.gimbalLink != nil else { return }
+        guard let host, !host.isLocked, !host.gimbalCalibration.isRunning, host.gimbalLink != nil else { return }
         takeOver()
         phoneTurn = nil
         sendFlip(host)
@@ -569,9 +571,77 @@ extension DjiAppleGimbalHost {
 
     public var canSetConfiguration: Bool {
         guard let host else { return false }
-        return host.hasGimbal && !host.isLocked && host.isLivePhase && host.gimbalControlSceneActive
+        return host.hasGimbal && !host.isLocked && !host.gimbalCalibration.isRunning && host.isLivePhase
+            && host.gimbalControlSceneActive
             && !host.isFeedWarming && !host.holdsMonitor && !host.sessionRecovery.isRecovering
             && !host.isLiveVideoStale && host.gimbalLink != nil && host.gimbalLink?.isClosed != true
+    }
+
+    /// Why the camera cannot calibrate now; nil when it can. The command was captured on a
+    /// Pocket 3, so no other body gets it, and a camera that records keeps its gimbal.
+    public var calibrationBlock: String? {
+        guard let host else { return "Connect the camera first." }
+        if host.cameraModel?.name != "Osmo Pocket 3" { return "Calibration is for the Osmo Pocket 3 only." }
+        if host.status.isRecording { return "Stop recording first." }
+        return canSetConfiguration ? nil : "Wait for the live picture."
+    }
+
+    /// Starts the camera's own gimbal calibration, the same command as Mimo's button. It is sent
+    /// once, after the joystick rests, and nothing else moves the gimbal until it ends.
+    public func calibrate() {
+        guard let host, calibrationBlock == nil else { return }
+        takeOver()
+        host.gimbalCalibration.start(at: uptime())
+        calibrationTask?.cancel()
+        calibrationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            try? await self.sleep(.milliseconds(600))
+            guard !Task.isCancelled, let host = self.host, host.gimbalCalibration.isRunning else { return }
+            guard let link = host.gimbalLink, !link.isClosed, !host.status.isRecording else {
+                host.gimbalCalibration.fail("Calibration did not start.")
+                return
+            }
+            host.gimbalCalibration.start(at: self.uptime())
+            let seq = link.sendUntracked(Commands.gimbalAutoCalibration())
+            host.gimbalLog("control: send Gimbal auto calibration 0x04/0x08 seq=\(seq)")
+            while !Task.isCancelled, let host = self.host, host.gimbalCalibration.isRunning {
+                try? await self.sleep(.milliseconds(500))
+                guard !Task.isCancelled else { return }
+                var run = host.gimbalCalibration
+                run.tick(at: self.uptime())
+                if run.phase != host.gimbalCalibration.phase { self.publishCalibration(run) }
+            }
+        }
+    }
+
+    /// Every datalink frame; takes the calibration answer and its progress.
+    public func noteCalibration(_ frame: Duml.Frame) {
+        guard let host, frame.cmdSet == 0x04, frame.cmdId == 0x08 || frame.cmdId == 0x30,
+            frame.sender == Commands.gimbalCalibrationNode, host.gimbalCalibration.isRunning
+        else { return }
+        var run = host.gimbalCalibration
+        if frame.cmdId == 0x08 {
+            run.noteAnswer(frame.payload, at: uptime())
+        } else {
+            run.noteProgress(frame.payload, at: uptime())
+        }
+        // The head moves: a short gap in the picture is expected, as with the joystick.
+        lastThrowAt = wall()
+        publishCalibration(run)
+    }
+
+    private func publishCalibration(_ run: GimbalCalibration) {
+        guard let host else { return }
+        let changed = run.phase != host.gimbalCalibration.phase
+        host.gimbalCalibration = run
+        guard changed else { return }
+        host.gimbalLog("control: gimbal calibration \(run.phase)")
+        switch run.phase {
+        case .finished: host.controlNote = "Gimbal calibrated"
+        case .failed(let reason): host.controlNote = reason
+        case .idle, .running: return
+        }
+        resetBodyMotion()
     }
 
     public func setMode(_ mode: GimbalMode) {
@@ -858,6 +928,9 @@ extension DjiAppleGimbalHost {
 
     /// Disconnect: pins, take and operator controls go back to the camera defaults.
     public func resetControls() {
+        calibrationTask?.cancel()
+        calibrationTask = nil
+        host?.gimbalCalibration = GimbalCalibration()
         phoneTurn = nil
         modePin = nil
         speedPin = nil

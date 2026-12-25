@@ -512,6 +512,17 @@ public enum Commands {
         gimbal(0x4C, [0xFE, 0x08], seq: seq)
     }
 
+    /// `0x04/0x08` `00` to `0x28` — Mimo "Gimbal Auto Calibration", captured on an Osmo Pocket 3
+    /// 2026-12-25. Only this payload: the neighbouring values are factory calibrations.
+    public static func gimbalAutoCalibration(seq: UInt16 = 0) -> Duml.Frame {
+        Duml.Frame(
+            sender: Duml.senderApp, receiver: gimbalCalibrationNode, seq: seq,
+            flags: Duml.flagRequest, cmdSet: 0x04, cmdId: 0x08, payload: [0x00])
+    }
+
+    /// The node that calibrates and reports its progress (`0x04/0x30`); not the gimbal's `0x04`.
+    public static let gimbalCalibrationNode: UInt8 = 0x28
+
     /// `0x04/0x4C` `FE 09` — front ↔ selfie toggle. Same SET both ways.
     /// Mimo flip control; OPC sends this on stick triple-tap.
     public static func gimbalFlip(seq: UInt16 = 0) -> Duml.Frame {
