@@ -12,3 +12,13 @@ After 1.4.0 is checked on the camera.
   tint to camera 2 and turns auto white balance off on both. Usable mid-concert. Brightness is not
   copied; that is a separate key.
 - Both cameras must be on one shared network. Not tested: there is no second Pocket 3 yet.
+
+## Usability for concerts (2026-12-25)
+
+- Positions carry a small picture of the shot, not only a number and name; two rows, no scrolling.
+- One key per scene moves both cameras to their positions with zoom ("solo", "whole band").
+- PREPARE on the window: the camera not in use moves to its next shot while the other one is watched.
+- Battery, free card time and link of every camera always visible; warning at 20 % and 10 minutes.
+- START ALL / STOP ALL; stopping needs a hold. Lock against stray touches while recording.
+- Other bodies: Pocket 4 and 4 Pro, Nano, Action 6 (fixed: no arrows, only picture, exposure, record).
+  Upstream recorded Pocket 4 Pro, Pocket 3 and Nano together; Action 6 is unchecked on hardware.
