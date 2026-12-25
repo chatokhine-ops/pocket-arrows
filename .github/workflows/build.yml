@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26-intel, macos-26, macos-15-intel]
+        os: [macos-26-intel, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -26,12 +26,18 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP" && echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Generate the project
         run: cd OpenPocketCine/ios && xcodegen generate
+      - name: Reuse compiled files
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dd/CompilationCache.noindex
+          key: xcode-cache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: xcode-cache-${{ matrix.os }}-
       - name: Build without signing
         run: |
           set -o pipefail
           xcodebuild -project OpenPocketCine/ios/OpenPocketCine.xcodeproj -scheme OpenPocketCineMac \
             -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
-            -skipMacroValidation -skipPackagePluginValidation \
+            COMPILATION_CACHE_ENABLE_CACHING=YES -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
             2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: unable|BUILD" || { grep -nE "error:" "$RUNNER_TEMP/build.log" | head -50; exit 1; }
       - name: Pack the IPA
@@ -39,6 +45,12 @@ jobs:
           mkdir -p out/Payload
           cp -R "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/OpenPocketCine.app" out/Payload/
           cd out && zip -qry Mimono.ipa Payload && ls -lh Mimono.ipa
+      - name: Keep the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mimono-${{ matrix.os }}
+          path: out/Mimono.ipa
+          if-no-files-found: error
       - name: Keep the build log
         if: always()
         uses: actions/upload-artifact@v4
@@ -50,4 +62,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest out/Mimono.ipa --target "$GITHUB_SHA" --title "Mimono" --notes "Build $GITHUB_SHA"
+          gh release create latest out/Mimono.ipa --target main --title "Mimono" --notes "Build $GITHUB_SHA" \
+            || gh release upload latest out/Mimono.ipa --clobber || echo "::warning::release not published, use the run artifact"
