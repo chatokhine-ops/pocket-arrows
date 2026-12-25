@@ -1,0 +1,46 @@
+name: Build IPA
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: build
+  cancel-in-progress: true
+jobs:
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: brew install xcodegen
+      - name: Generate the project
+        run: cd OpenPocketCine/ios && xcodegen generate
+      - name: Build without signing
+        run: |
+          set -o pipefail
+          xcodebuild -project OpenPocketCine/ios/OpenPocketCine.xcodeproj -scheme OpenPocketCineMac \
+            -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" \
+            -skipMacroValidation -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            2>&1 | tee "$RUNNER_TEMP/build.log" | grep -E "error:|warning: unable|BUILD" || { grep -nE "error:" "$RUNNER_TEMP/build.log" | head -50; exit 1; }
+      - name: Pack the IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R "$RUNNER_TEMP/dd/Build/Products/Release-iphoneos/OpenPocketCine.app" out/Payload/
+          cd out && zip -qry PocketArrows.ipa Payload && ls -lh PocketArrows.ipa
+      - name: Keep the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ${{ runner.temp }}/build.log
+      - name: Publish the IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest out/PocketArrows.ipa --target "$GITHUB_SHA" --title "Pocket Arrows" --notes "Build $GITHUB_SHA"
