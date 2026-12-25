@@ -25,6 +25,26 @@
         }
     }
 
+    /// The framing before the link was lost; outlives the live screen.
+    @MainActor @Observable final class GimbalLastFraming {
+        static let shared = GimbalLastFraming()
+        private(set) var offer: GimbalPreset?
+        @ObservationIgnored private var watch = GimbalReturnWatch()
+
+        /// True when a new offer appeared.
+        func note(_ live: GimbalWaypoint?, zoom: Double) -> Bool {
+            watch.note(live, zoom: zoom, at: ProcessInfo.processInfo.systemUptime)
+            guard offer != watch.offer else { return false }
+            offer = watch.offer
+            return offer != nil
+        }
+
+        func dismiss() {
+            watch.dismiss()
+            offer = nil
+        }
+    }
+
     /// Saved framings (gimbal and zoom) and the smooth move between them.
     @MainActor @Observable final class GimbalPresetController<Host: LiveChromeHost & GimbalArrowHost> {
         private(set) var presets: [GimbalPreset]
@@ -90,7 +110,12 @@
 
         /// Moves to a saved position in the given time. False when the camera cannot.
         func go(to id: UUID, seconds: Double, host: Host) -> Bool {
-            guard let preset = presets.first(where: { $0.id == id }), let live = host.overlayGimbalWaypoint else { return false }
+            guard let preset = presets.first(where: { $0.id == id }) else { return false }
+            return go(to: preset, seconds: seconds, host: host)
+        }
+
+        func go(to preset: GimbalPreset, seconds: Double, host: Host) -> Bool {
+            guard let live = host.overlayGimbalWaypoint else { return false }
             GimbalMoveOwner.take { [weak self] in self?.stop() }
             let zoom = max(1, host.zoomFactor)
             let store = UserDefaults.standard
@@ -102,7 +127,7 @@
             else { return false }
             self.host = host
             move = next
-            movingTo = id
+            movingTo = preset.id
             current = nil
             beat = 0
             if abs(preset.zoom - zoom) > 0.02 {
@@ -173,6 +198,10 @@
         @State private var control = GimbalPresetController<Host>()
         @AppStorage("GimbalPresets.seconds") private var seconds = 4
         @AppStorage("GimbalPresets.open") private var open = true
+        @State private var last = GimbalLastFraming.shared
+        @AppStorage("GimbalResumeFrame") private var resumes = true
+        @State private var resume: Task<Void, Never>?
+        @State private var countdown = 0
         @State private var naming: GimbalPreset?
         @State private var name = ""
         @Environment(\.scenePhase) private var scenePhase
@@ -185,7 +214,9 @@
                     .onTapGesture { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } }
                     .gesture(handle)
                     .accessibilityLabel(Text(verbatim: "Positions"))
-                if open {
+                if countdown > 0 {
+                    resuming
+                } else if open {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(control.presets.enumerated()), id: \.element.id) { index, preset in
@@ -202,9 +233,23 @@
             .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
             .frame(maxWidth: .infinity, alignment: .leading)
             .allowsHitTesting(enabled)
-            .onChange(of: enabled) { _, on in if !on { control.stop() } }
+            .onChange(of: enabled) { _, on in
+                if !on {
+                    if countdown > 0 { cancelResume() }
+                    control.stop()
+                }
+            }
             .onChange(of: scenePhase) { _, phase in if phase != .active { control.stop() } }
             .onDisappear { control.stop() }
+            .task {
+                while !Task.isCancelled {
+                    let live = host.sessionRecovery == .idle ? host.overlayGimbalWaypoint : nil
+                    if last.note(live, zoom: host.zoomFactor) {
+                        if resumes, enabled, let offer = last.offer { startResume(offer) } else { last.dismiss() }
+                    }
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                }
+            }
             .alert(
                 "Position name",
                 isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming
@@ -253,6 +298,50 @@
             .accessibilityLabel(Text(verbatim: "Position \(number) \(preset.name)"))
         }
 
+        /// Resume frame: after a lost link the camera returns to its old framing by itself, unless
+        /// the operator says no within three seconds or takes the arrows.
+        private var resuming: some View {
+            Button {
+                cancelResume()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward").font(.system(size: 14, weight: .bold))
+                    Text(verbatim: "RESUME FRAME \(countdown)").font(.system(size: 13, weight: .bold)).monospacedDigit()
+                    Text(verbatim: "CANCEL").font(.system(size: 13, weight: .heavy)).foregroundStyle(Color.white)
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 7))
+                }
+                .foregroundStyle(Color.black).padding(.horizontal, 8).frame(minHeight: 40).fixedSize()
+                .background(Color.yellow, in: RoundedRectangle(cornerRadius: 9))
+            }
+            .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Cancel resume frame"))
+        }
+
+        private func cancelResume() {
+            resume?.cancel()
+            resume = nil
+            countdown = 0
+            last.dismiss()
+        }
+
+        private func startResume(_ offer: GimbalPreset) {
+            // An arrow or another position takes over and ends the countdown.
+            GimbalMoveOwner.take { cancelResume() }
+            countdown = 3
+            resume = Task { @MainActor in
+                while countdown > 0 {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    countdown -= 1
+                }
+                guard !Task.isCancelled else { return }
+                resume = nil
+                last.dismiss()
+                if !control.go(to: offer, seconds: Double(max(seconds, 3)), host: host) {
+                    host.showControlNote("Could not resume the frame: no gimbal position.")
+                }
+            }
+        }
+
         private var add: some View {
             Button {
                 if let preset = control.save(from: host) { return ask(preset) }
@@ -268,6 +357,8 @@
         /// How long one move takes.
         private var time: some View {
             Menu {
+                Toggle(isOn: $resumes) { Text(verbatim: "Resume frame after a lost link") }
+                Divider()
                 ForEach([2, 3, 4, 6, 8, 10, 15, 20, 30, 60], id: \.self) { value in
                     Button { seconds = value } label: {
                         if seconds == value { Label("\(value) s", systemImage: "checkmark") } else { Text(verbatim: "\(value) s") }

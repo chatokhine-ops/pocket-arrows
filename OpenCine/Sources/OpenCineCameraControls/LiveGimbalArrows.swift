@@ -243,13 +243,24 @@
                         .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
                     }
                     // The camera's own recenter, to leave an end of travel at once.
-                    Button { GimbalMoveOwner.stopAll(); host.performGimbalDoubleTap() } label: {
+                    // While recording it takes a longer press, so a stray touch cannot spoil the shot.
+                    Button {
+                        if host.cameraStatus.isRecording { return host.showControlNote("Recording: hold to recenter") }
+                        GimbalMoveOwner.stopAll()
+                        host.performGimbalDoubleTap()
+                    } label: {
                         Image(systemName: "scope")
                             .font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.text)
                             .frame(width: 44, height: 36)
                             .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
                     }
-                    .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Recenter"))
+                    .buttonStyle(.plain)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in
+                        guard host.cameraStatus.isRecording else { return }
+                        GimbalMoveOwner.stopAll()
+                        host.performGimbalDoubleTap()
+                    })
+                    .accessibilityLabel(Text(verbatim: "Recenter"))
                 }
             }
             .padding(6)
