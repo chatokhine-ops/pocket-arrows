@@ -298,7 +298,8 @@
                     else { return }
                     switch kind {
                     case .dispClean:
-                        host.setDisplayMode(clean: true)
+                        // A stray downward swipe hid every menu; the DISP button still does it.
+                        break
                     case .dispLive:
                         host.setDisplayMode(clean: false)
                     case .tap, .aeLock:

@@ -139,11 +139,8 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
                     .init(photo: host.cameraStatus.isPhoto, confirm: capture.confirmRecording, busy: capture.busy(),
                         openMode: { host.captureSheet = .mode }, external: nil)
                 },
-                exposure: {
-                    if host.sessionRecovery.isRecovering { return ExposureMeterReading(cameraValue: nil) }
-                    if let metered = host.cameraStatus.meteredEv { return ExposureMeterReading(cameraValue: metered) }
-                    return ExposureMeterReading(cameraValue: pictureEV?(), imageEstimated: true)
-                },
+                // `LiveExposureSlider` shows the exposure and sets it.
+                exposure: nil,
                 level: readLevel,
                 audio: {
                     guard !source.watching, host.controlCapabilities.liveAudioLevels.isShown, !host.cameraStatus.isPhoto,
@@ -316,6 +313,18 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 // After the zoom fade, so a picker or the zoom dial still hides it from VoiceOver.
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(2)
+        }
+        if host.assist.isVisible(.evMeter), !host.sessionRecovery.isRecovering {
+            let height = LiveExposureSlider<Host, Host.Palette>.height(in: a.layout.viewport)
+            MovablePanel(name: "exposure", base: CGRect(x: a.layout.onFeed.minX + 6, y: a.layout.onFeed.midY - height / 2,
+                width: LiveExposureSlider<Host, Host.Palette>.width, height: height), viewport: a.layout.viewport) { handle in
+                LiveExposureSlider<Host, Host.Palette>(host: host,
+                    enabled: !a.locked && !host.coverOpen && a.interactive && !a.capturePresented, handle: handle)
+            }
+                .id("live-exposure-\(a.layout.viewport.height > a.layout.viewport.width)")
+                .opacity(a.capturePresented ? 0 : 1)
+                .monitorHiddenWhileZoom(interaction.zoomVisible)
+                .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
         }
         if a.showsGimbal {
             LiveGimbalButton<Host, Host.Palette>().liveModuleFrame(a.rect(a.cluster.controls))
