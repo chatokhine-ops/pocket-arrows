@@ -213,7 +213,7 @@
 
     /// TURN SPEED and ZOOM SPEED, chosen before a move, and the two zoom keys.
     struct LiveMoveSpeedPanel<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
-        static var size: CGSize { CGSize(width: 190, height: 124) }
+        static var size: CGSize { CGSize(width: 232, height: 124) }
         let host: Host
         let enabled: Bool
         let showsZoom: Bool
@@ -242,25 +242,14 @@
                         }
                         .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
                     }
-                    // The camera's own recenter, to leave an end of travel at once.
-                    // While recording it takes a longer press, so a stray touch cannot spoil the shot.
-                    Button {
-                        if host.cameraStatus.isRecording { return host.showControlNote("Recording: hold to recenter") }
-                        GimbalMoveOwner.stopAll()
-                        host.performGimbalDoubleTap()
-                    } label: {
-                        Image(systemName: "scope")
-                            .font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.text)
-                            .frame(width: 44, height: 36)
-                            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
-                    }
-                    .buttonStyle(.plain)
-                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in
-                        guard host.cameraStatus.isRecording else { return }
-                        GimbalMoveOwner.stopAll()
-                        host.performGimbalDoubleTap()
-                    })
-                    .accessibilityLabel(Text(verbatim: "Recenter"))
+                    // Whole-body moves by the camera itself. While recording each takes a longer press,
+                    // so a stray touch cannot spoil the shot.
+                    bodyMove("Turn around 180°", hint: "Recording: hold to turn around") {
+                        Text(verbatim: "180°").font(.system(size: 13, weight: .bold))
+                    } move: { host.flipGimbal() }
+                    bodyMove("Recenter", hint: "Recording: hold to recenter") {
+                        Image(systemName: "scope").font(.system(size: 16, weight: .bold))
+                    } move: { host.performGimbalDoubleTap() }
                 }
             }
             .padding(6)
@@ -268,6 +257,29 @@
             .allowsHitTesting(enabled)
             .onChange(of: enabled) { _, on in if !on { endZoom() } }
             .onDisappear { endZoom() }
+        }
+
+        private func bodyMove(
+            _ title: String, hint: String, @ViewBuilder label: () -> some View,
+            move: @escaping @MainActor () -> Void
+        ) -> some View {
+            Button {
+                if host.cameraStatus.isRecording { return host.showControlNote(hint) }
+                GimbalMoveOwner.stopAll()
+                move()
+            } label: {
+                label()
+                    .foregroundStyle(Palette.text)
+                    .frame(width: 42, height: 36)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+            }
+            .buttonStyle(.plain)
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.7).onEnded { _ in
+                guard host.cameraStatus.isRecording else { return }
+                GimbalMoveOwner.stopAll()
+                move()
+            })
+            .accessibilityLabel(Text(verbatim: title))
         }
 
         private func row(_ title: String, _ value: Binding<Int>) -> some View {
