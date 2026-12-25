@@ -722,7 +722,7 @@
         }
 
         private var headerTitle: String {
-            if isEvSheet { return localized("EXPOSURE") }
+            if isEvSheet { return "EXPOSURE (EV)" }
             if sheet == .color { return host.recordingCodecColor.title }
             return sheet.headerLabel
         }

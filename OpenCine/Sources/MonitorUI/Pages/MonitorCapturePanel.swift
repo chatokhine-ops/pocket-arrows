@@ -107,7 +107,9 @@
                     Text(title).font(MonitorTheme.font(9, weight: .semibold))
                         .tracking(1.8).foregroundStyle(MonitorTheme.edrText(gain: hdrGain))
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    Text(subtitle.uppercased()).font(MonitorTheme.font(8.5))
+                    // Only a reading stands beside the title. A second plain word looked like a tab
+                    // the operator could switch to.
+                    Text(subtitle.contains(where: \.isNumber) ? subtitle.uppercased() : "").font(MonitorTheme.font(8.5))
                         .tracking(1.19).foregroundStyle(MonitorTheme.edrFaint(gain: hdrGain))
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .frame(maxWidth: .infinity, alignment: .leading)
