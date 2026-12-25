@@ -334,6 +334,19 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
+            // The saved positions: beside the speeds in landscape, a full row above them in portrait.
+            let upright = a.layout.viewport.height > a.layout.viewport.width
+            let speedsLeft = stick.maxX - max(stick.width, 118) - 10 - panel.width
+            let strip = upright
+                ? CGRect(x: 10, y: stick.maxY - 64 - panel.height - 58, width: a.layout.viewport.width - 20, height: 52)
+                : CGRect(x: max(90, speedsLeft - 10 - 330), y: stick.maxY - 116, width: min(330, max(180, speedsLeft - 100)), height: 52)
+            MovablePanel(name: "positions", base: strip, viewport: a.layout.viewport) { handle in
+                LiveGimbalPresets<Host, Host.Palette>(host: host, enabled: drives, handle: handle)
+            }
+                .id("live-positions-\(upright)")
+                .opacity(a.capturePresented ? 0 : 1)
+                .monitorHiddenWhileZoom(interaction.zoomVisible)
+                .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
             // A thumb needs larger keys than the joystick ring; they stay clear of the zoom chip above.
             let side = max(stick.width, 118)
             MovablePanel(name: "arrows", base: CGRect(x: stick.maxX - side, y: stick.maxY + 8 - side, width: side, height: side),

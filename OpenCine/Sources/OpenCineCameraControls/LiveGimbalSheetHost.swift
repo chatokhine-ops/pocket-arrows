@@ -97,16 +97,14 @@
                     }
                 }
             } footer: {
-                HStack(spacing: 8) {
-                    if let host = model as? any TeachRepeatHost, let controller = host.teachController,
-                        !model.gimbalMoveRunning {
-                        editorButton(LiveGimbalCopy.phoneControl, id: "motion.phone") {
-                            controller.showsPhoneControls = true
-                            controller.start(host, mode: .steer)
-                        }
-                    }
-                    editorButton(LiveGimbalCopy.programmedMove, id: "motion.openEditor") {}
+                // Phone Control and Motion Control send absolute angles, which this build never does;
+                // the saved positions on the live view replace them.
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: "Gimbal calibration").font(MonitorTheme.font(11, weight: .semibold))
+                    Text(verbatim: "Put the camera on a flat, steady surface. On its screen swipe down, open Settings, then Gimbal Calibration.")
+                        .font(MonitorTheme.font(10)).foregroundStyle(MonitorTheme.muted)
                 }
+                .foregroundStyle(MonitorTheme.secondary).padding(12)
             }
             .onAppear { appeared = true }
             .onDisappear {

@@ -38,6 +38,7 @@
         /// False when the camera does not report where it points.
         func press(_ arrow: GimbalArrowDrive.Arrow, speed: GimbalArrowDrive.Speed, host: any GimbalArrowHost) -> Bool {
             guard let live = host.overlayGimbalWaypoint else { stop(); return false }
+            if pump == nil { GimbalMoveOwner.take { [weak self] in self?.stop() } }
             self.host = host
             drive.speed = speed
             drive.press(arrow, at: now, live: live)
@@ -228,7 +229,7 @@
                         zoomKey("plus", "Zoom in", zoomIn: true)
                     }
                     if showsZoom {
-                        Button { endZoom(); host.cycleZoom(to: 1) } label: {
+                        Button { endZoom(); GimbalMoveOwner.stopAll(); host.cycleZoom(to: 1) } label: {
                             Text(verbatim: "1×")
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.text)
                                 .frame(width: 38, height: 36)
@@ -237,7 +238,7 @@
                         .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
                     }
                     // The camera's own recenter, to leave an end of travel at once.
-                    Button { host.performGimbalDoubleTap() } label: {
+                    Button { GimbalMoveOwner.stopAll(); host.performGimbalDoubleTap() } label: {
                         Image(systemName: "scope")
                             .font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.text)
                             .frame(width: 44, height: 36)
@@ -295,6 +296,7 @@
 
         private func startZoom(zoomIn: Bool) {
             endZoom()
+            GimbalMoveOwner.stopAll()
             let anchor = max(host.zoomFactor, 1)
             let limit = host.zoomStops.last ?? 1
             let speed = ZoomDrive.Speed(rawValue: zoomSpeed) ?? .one
