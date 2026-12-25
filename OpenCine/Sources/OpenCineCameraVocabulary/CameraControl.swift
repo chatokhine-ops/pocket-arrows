@@ -1548,7 +1548,7 @@ public struct GimbalLimitWatch: Equatable, Sendable {
         public static let tilt = Contact(rawValue: 1 << 1)
     }
 
-    public static let stallSeconds: TimeInterval = 0.35
+    public static let stallSeconds: TimeInterval = 0.9
     public static let stallTenthDeg = 3
 
     public private(set) var lastPanSign: Double = 0
@@ -1628,7 +1628,9 @@ public struct GimbalLimitWatch: Equatable, Sendable {
             axis.contacting = false
             return (axis, false)
         }
-        axis.lastAttitude = attitude
+        // Keep the reference: a slow turn (3°/s is 0.1° per sample) adds up to a step. Moving it with
+        // every sample read slow turns as an end stop and buzzed at random.
+        if axis.lastAttitude == nil { axis.lastAttitude = attitude }
         guard axis.seenMotion else { return (axis, false) }
         guard let movedAt = axis.lastMovedAt, now - movedAt >= stallSeconds else {
             return (axis, false)
