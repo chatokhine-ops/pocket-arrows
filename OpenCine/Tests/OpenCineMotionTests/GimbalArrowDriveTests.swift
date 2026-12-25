@@ -14,7 +14,7 @@ private struct FakeGimbal {
     var history: [GimbalWaypoint] = []
 
     mutating func move(_ out: GimbalArrowDrive.Output, dt: Double) {
-        func rate(_ u: Double) -> Double { abs(u) < dead ? 0 : u * fullRate }
+        func rate(_ u: Double) -> Double { abs(u) < dead ? 0 : (u - (u < 0 ? -dead : dead)) * fullRate }
         velocity.0 += (rate(out.x) - velocity.0) * 0.6
         velocity.1 += (rate(out.y) - velocity.1) * 0.6
         let y = yaw + velocity.0 * dt
@@ -42,36 +42,53 @@ final class GimbalArrowDriveTests: XCTestCase {
         }
     }
 
-    func testTapMovesAboutOneStepAndNeverBack() {
+    func testTapMovesOneStepSmoothlyAndNeverBack() {
         for speed in GimbalArrowDrive.Speed.allCases {
             for fresh in gimbals {
                 var g = fresh, t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: speed)
-                d.press(.right, at: t, live: g.report)
-                var out = run(&d, &g, &t, 0.12)
-                d.release(.right)
-                out += run(&d, &g, &t, 6)
-                XCTAssertEqual(g.yaw, speed.step, accuracy: max(0.45, speed.step * 0.25), "\(speed) \(fresh.fullRate) \(fresh.dead)")
-                XCTAssertTrue(out.allSatisfy { $0.x >= 0 && $0.x <= speed.maxThrow && $0.y == 0 })
-                XCTAssertTrue(d.isIdle)
-                XCTAssertTrue(out.last!.resting)
+                // The first taps teach the drive this motor.
+                for i in 0..<4 {
+                    let from = g.yaw
+                    d.press(.right, at: t, live: g.report)
+                    var out = run(&d, &g, &t, 0.12)
+                    d.release(.right)
+                    out += run(&d, &g, &t, 5)
+                    XCTAssertTrue(out.allSatisfy { $0.x >= 0 && $0.x <= speed.maxThrow && $0.y == 0 })
+                    XCTAssertTrue(d.isIdle && out.last!.resting)
+                    smooth(out, speed, "\(speed) \(fresh.fullRate) \(fresh.dead)")
+                    if i == 3 {
+                        XCTAssertEqual(g.yaw - from, speed.step, accuracy: max(0.35, speed.step * 0.3), "\(speed) \(fresh.fullRate) \(fresh.dead)")
+                    }
+                }
             }
         }
     }
 
-    func testHoldSettlesOnTheChosenRateAndStops() {
+    /// No sudden change of throw between two commands, start and end included.
+    private func smooth(_ out: [GimbalArrowDrive.Output], _ speed: GimbalArrowDrive.Speed, _ note: String) {
+        for (a, b) in zip([GimbalArrowDrive.Output()] + out, out) {
+            XCTAssertLessThan(abs(b.x - a.x), max(0.012, speed.rate / 60 * 0.14), note)
+        }
+    }
+
+    func testHoldGathersSpeedRunsEvenlyAndSlowsDown() {
         for speed in GimbalArrowDrive.Speed.allCases {
-            for fresh in gimbals where fresh.fullRate * speed.maxThrow > speed.rate * 1.1 && fresh.dead * fresh.fullRate < speed.rate {
+            for fresh in gimbals where fresh.fullRate * speed.maxThrow > speed.rate * 1.3 && fresh.dead * fresh.fullRate < speed.rate {
                 var g = fresh, t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: speed)
-                d.press(.right, at: t, live: g.report)
-                _ = run(&d, &g, &t, 3)
-                let a = g.yaw
-                _ = run(&d, &g, &t, 1)
-                XCTAssertEqual(g.yaw - a, speed.rate, accuracy: speed.rate * 0.35, "\(speed) \(fresh.fullRate) \(fresh.dead)")
-                let atRelease = g.yaw
-                d.release(.right)
-                let out = run(&d, &g, &t, 2)
-                XCTAssertLessThan(g.yaw - atRelease, speed.rate * 0.5 + 0.5)
-                XCTAssertTrue(out.last!.resting && d.isIdle)
+                for i in 0..<2 {
+                    g.yaw = 0; g.velocity.0 = 0; g.history = []
+                    d.press(.right, at: t, live: g.report)
+                    var out = run(&d, &g, &t, 3)
+                    let a = g.yaw
+                    out += run(&d, &g, &t, 1)
+                    if i == 1 { XCTAssertEqual(g.yaw - a, speed.rate, accuracy: speed.rate * 0.3, "\(speed) \(fresh.fullRate) \(fresh.dead)") }
+                    let atRelease = g.yaw
+                    d.release(.right)
+                    out += run(&d, &g, &t, 3)
+                    XCTAssertLessThan(g.yaw - atRelease, speed.rate * 0.9 + 0.5)
+                    XCTAssertTrue(out.last!.resting && d.isIdle)
+                    smooth(out, speed, "\(speed) \(fresh.fullRate) \(fresh.dead)")
+                }
             }
         }
     }
@@ -79,15 +96,15 @@ final class GimbalArrowDriveTests: XCTestCase {
     func testSlowsBeforeTheEndThenLetsGoAndComesBack() {
         for fresh in gimbals {
             var g = fresh
-            g.yaw = 170
+            g.yaw = 150
             var t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: .three)
             d.press(.right, at: t, live: g.report)
             let out = run(&d, &g, &t, 25)
-            XCTAssertLessThan(g.hitSpeed, 15, "\(fresh.fullRate)")
-            XCTAssertTrue(out.last!.blocked && out.last!.resting)
+            XCTAssertLessThan(g.hitSpeed, 14, "\(fresh.fullRate) \(fresh.dead)")
+            XCTAssertTrue(out.last!.blocked && out.last!.resting, "\(fresh.fullRate) \(fresh.dead)")
             d.release(.right)
             d.press(.left, at: t, live: g.report)
-            _ = run(&d, &g, &t, 1.5)
+            _ = run(&d, &g, &t, 2)
             XCTAssertLessThan(g.yaw, 224)
         }
     }

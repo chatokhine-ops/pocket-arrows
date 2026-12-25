@@ -43,6 +43,11 @@ struct LivePortraitSystemBar: View {
 
                 HStack(spacing: 0) {
                     Spacer(minLength: 14)
+                    if model.chromeSectionMounts(.railMedia) && !model.session.isMultiviewBorrowed {
+                        LiveMediaButton { model.shell.open(.media) }
+                            .chromeEditable(.railMedia, editing: editing)
+                        Spacer(minLength: 14)
+                    }
                     if model.chromeSectionMounts(.railSettings) || model.session.status.isRecording
                     {
                         LiveSettingsButton { model.shell.open(.settings) }

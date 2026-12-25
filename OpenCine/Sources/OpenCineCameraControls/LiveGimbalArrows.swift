@@ -13,8 +13,21 @@
     /// stale picture and end of travel is handled the way it is for the joystick.
     @MainActor @Observable final class GimbalArrowController {
         @ObservationIgnored private weak var host: (any GimbalArrowHost)?
+        /// DJI's controllable range of the Pocket 3: 58 degrees one way, 235 the other; tilt -120 to 70.
         @ObservationIgnored private var drive = GimbalArrowDrive(
-            bounds: MotionBounds(pan: -48...225, tilt: -44...70), speed: .one)
+            bounds: MotionBounds(pan: -57...234, tilt: -118...69), speed: .one, motors: loadMotors())
+        private static let motorsKey = "GimbalArrows.motors.v1"
+
+        private static func loadMotors() -> [GimbalArrowDrive.Motor] {
+            guard let data = UserDefaults.standard.data(forKey: motorsKey) else { return [] }
+            return (try? JSONDecoder().decode([GimbalArrowDrive.Motor].self, from: data)) ?? []
+        }
+
+        private func saveMotors() {
+            guard let data = try? JSONEncoder().encode(drive.motors) else { return }
+            UserDefaults.standard.set(data, forKey: Self.motorsKey)
+        }
+
         @ObservationIgnored private var pump: Task<Void, Never>?
         @ObservationIgnored private var last = 0.0
         /// Straight throw, no rest zone: the drive already shapes it.
@@ -47,6 +60,7 @@
             pump?.cancel()
             pump = nil
             drive.cancel()
+            saveMotors()
             host?.gimbalScreenHeld = false
             host?.endGimbalStick()
             host = nil
@@ -212,6 +226,15 @@
                     if showsZoom {
                         zoomKey("minus", "Zoom out", zoomIn: false)
                         zoomKey("plus", "Zoom in", zoomIn: true)
+                    }
+                    if showsZoom {
+                        Button { endZoom(); host.cycleZoom(to: 1) } label: {
+                            Text(verbatim: "1×")
+                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.text)
+                                .frame(width: 38, height: 36)
+                                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
                     }
                     // The camera's own recenter, to leave an end of travel at once.
                     Button { host.performGimbalDoubleTap() } label: {

@@ -1,9 +1,9 @@
 import Foundation
 
 /// Arrow-key gimbal control by speed, like the camera's own joystick. The output is a joystick
-/// throw per axis. The camera's reported pose closes the loop: a tap stops after one step, a hold
-/// settles on the operator's rate. No absolute angle is ever sent, so a wrong angle reading can
-/// never throw the gimbal against its stop.
+/// throw per axis. Every move, a tap or a hold, follows one planned path: it gathers speed evenly,
+/// runs at the operator's rate and slows down evenly. The camera's reported pose corrects the
+/// throw gently on the way. No absolute angle is ever sent.
 public struct GimbalArrowDrive: Equatable, Sendable {
     public enum Arrow: Hashable, Sendable, CaseIterable { case left, right, up, down }
 
@@ -16,6 +16,8 @@ public struct GimbalArrowDrive: Equatable, Sendable {
         public var step: Double { switch self { case .one: 0.5; case .two: 2; case .three: 5 } }
         /// The strongest throw this speed may ever use.
         public var maxThrow: Double { switch self { case .one: 0.2; case .two: 0.4; case .three: 0.8 } }
+        /// Seconds from rest to full rate, and back.
+        var ramp: Double { switch self { case .one: 0.6; case .two: 0.7; case .three: 0.9 } }
     }
 
     /// Joystick throws, -1...1: x right, y up, as seen in the picture.
@@ -27,143 +29,170 @@ public struct GimbalArrowDrive: Equatable, Sendable {
         public var resting: Bool { x == 0 && y == 0 }
     }
 
+    /// What the drive learned about one motor. Kept between sessions, so moves are exact sooner.
+    public struct Motor: Equatable, Sendable, Codable {
+        /// Degrees per second at full throw.
+        public var fullRate = 120.0
+        /// The throw the camera ignores.
+        public var idleThrow = 0.0
+        public init() {}
+        var sane: Motor {
+            var m = self
+            m.fullRate = m.fullRate.isFinite ? min(max(m.fullRate, 40), 300) : 120
+            m.idleThrow = m.idleThrow.isFinite ? min(max(m.idleThrow, 0), 0.08) : 0
+            return m
+        }
+    }
+
     public static let holdDelay: TimeInterval = 0.35
-    /// First guess of the rate at full throw, corrected from feedback.
-    static let assumedFullRate = 120.0
-    static let minThrow = 0.025
-    static let fineZone = 1.0
-    /// Close to a known end of travel the rate drops to this.
-    static let edgeRate = 4.0
-    static let edgeZone = 10.0
+    /// Camera reports trail the motor by about this much.
+    static let latency = 0.12
+    /// The slowest approach to an end of travel.
+    static let edgeRate = 3.0
 
     struct Axis: Equatable, Sendable {
         enum Mode: Equatable, Sendable { case idle, step, hold, stopping, blocked }
+        struct Sample: Equatable, Sendable { var t: Double; var live: Double; var plan: Double }
+
+        var motor = Motor()
         var mode = Mode.idle
         var sign = 0.0
         var pressedAt = 0.0
         var down = false
         var start = 0.0
         var goal = 0.0
+        /// The planned travel and speed of this move.
+        var plan = 0.0
+        var speedNow = 0.0
         var output = 0.0
-        /// Added throw while the gimbal has not answered a small one.
         var boost = 0.0
-        var restedAt: Double?
-        var retries = 0
-        /// The last short pulse of the final approach.
-        var pulseAt: Double?
-        var pulseFrom = 0.0
+        var plannedAt: Double?
+        var steadySince: Double?
         var samples: [Sample] = []
-        /// The throw that held each speed last time.
-        var learned: [Int: Double] = [:]
-        struct Sample: Equatable, Sendable { var t: Double; var v: Double }
 
         mutating func press(_ sign: Double, at now: Double, live: Double, speed: Speed) {
-            // Taps in the same direction add up, also while the last step still runs.
             if mode == .step, self.sign == sign {
+                // Quick taps add up into one longer, still smooth, move.
                 goal += speed.step
             } else {
                 start = live
                 goal = speed.step
-                boost = 0
+                plan = 0
+                speedNow = 0
                 output = 0
-                pulseAt = nil
                 samples = []
             }
             self.sign = sign
+            boost = 0
             mode = .step
-            restedAt = nil
-            retries = 0
+            plannedAt = nil
+            steadySince = nil
             pressedAt = now
             down = true
         }
 
         mutating func release() {
             down = false
-            if mode == .hold { mode = .stopping } else if mode == .blocked { mode = .idle; output = 0 }
+            if mode == .hold { mode = .stopping } else if mode == .blocked { mode = .idle }
         }
 
-        /// Degrees per second over the last quarter second, whichever way the axis runs.
-        var rate: Double {
-            guard let a = samples.first, let b = samples.last, b.t - a.t > 0.08 else { return 0 }
-            return abs(b.v - a.v) / (b.t - a.t)
+        /// Speed over the recent reports, whichever way the axis runs.
+        private func measured(_ window: Double) -> Double {
+            guard let last = samples.last, let first = samples.first(where: { last.t - $0.t <= window }),
+                last.t - first.t > window * 0.6 else { return 0 }
+            return abs(last.live - first.live) / (last.t - first.t)
         }
 
         mutating func tick(at now: Double, dt: Double, live: Double, range: ClosedRange<Double>, speed: Speed) {
-            samples.append(Sample(t: now, v: live))
-            samples.removeAll { now - $0.t > 0.26 }
-            let measured = rate
+            guard mode != .idle, mode != .blocked else { output = 0; return }
+            if mode == .step, down, now - pressedAt >= GimbalArrowDrive.holdDelay { mode = .hold }
+            let acceleration = speed.rate / speed.ramp
+
+            // Plan: the speed changes evenly, and always in time to stop.
+            var limit = speed.rate
+            if mode == .step { limit = min(limit, (2 * acceleration * max(goal - plan, 0)).squareRoot()) }
+            if mode == .stopping { limit = 0 }
             // The way the axis really runs decides which end is near.
-            let moved = (samples.last?.v ?? live) - (samples.first?.v ?? live)
-            let left = moved > 0.05 ? range.upperBound - live : moved < -0.05 ? live - range.lowerBound : .infinity
-            let limit = left < GimbalArrowDrive.edgeZone ? min(speed.rate, GimbalArrowDrive.edgeRate) : speed.rate
-            if mode == .step, down, now - pressedAt >= GimbalArrowDrive.holdDelay {
-                mode = .hold
-                boost = 0
-                output = max(output, GimbalArrowDrive.minThrow)
+            let first = samples.first?.live ?? live
+            let left = live - first > 0.05 ? range.upperBound - live : live - first < -0.05 ? live - range.lowerBound : .infinity
+            if left.isFinite {
+                let room = max(0, left - speedNow * 2 * GimbalArrowDrive.latency)
+                limit = min(limit, max(GimbalArrowDrive.edgeRate, (acceleration * room).squareRoot()))
             }
-            switch mode {
-            case .idle, .blocked:
+            let change = acceleration * dt
+            speedNow += min(max(limit - speedNow, -max(change, speedNow * dt / 0.15)), change)
+            plan += speedNow * dt
+            if mode == .step, goal - plan < 0.02 || (speedNow < 0.05 && plan > 0) { plan = goal; speedNow = 0 }
+
+            samples.append(Sample(t: now, live: live, plan: plan))
+            samples.removeAll { now - $0.t > 0.8 }
+
+            // Correct toward where the plan was when the camera made this report.
+            let past = samples.last { now - $0.t >= GimbalArrowDrive.latency }?.plan ?? 0
+            let traveled = abs(live - start)
+            let lag = min(max(past - traveled, -speed.rate * 0.3 - 0.3), speed.rate * 0.3 + 0.3)
+            var wanted = speedNow
+            if mode == .step || (mode == .hold && now - pressedAt > 0.6) { wanted += 1.5 * lag }
+
+            let finished = speedNow == 0 && (mode == .stopping || (mode == .step && plan >= goal))
+            if finished {
+                let since = plannedAt ?? now
+                plannedAt = since
+                let short = goal - traveled
+                let settled = now - since
+                // A step that fell short creeps on; it never turns back.
+                if mode == .step, settled < 1.5, short > max(0.12, goal * 0.07) {
+                    wanted = min(max(1.5 * short, 0.8), max(speed.rate * 0.4, 1))
+                } else {
+                    wanted = 0
+                }
+            } else {
+                plannedAt = nil
+            }
+
+            // Ahead of the plan near the goal: ease off by what the motor still travels.
+            if mode == .step {
+                wanted = min(wanted, 5 * max(0, goal - traveled - measured(0.2) * GimbalArrowDrive.latency))
+            }
+
+            // No answer to a small throw: raise it slowly and remember what the camera ignores.
+            let rate = measured(0.2)
+            if wanted > 0, rate < 0.3, now - pressedAt > 0.3 { boost += 0.08 * dt }
+            if boost > 0, rate >= 0.3 {
+                motor.idleThrow = min(motor.idleThrow + boost * 0.6, 0.08)
+                boost = 0
+            }
+
+            let target = wanted <= 0 ? 0
+                : min(wanted / motor.fullRate + (motor.idleThrow + boost) * min(1, wanted / 0.6), speed.maxThrow)
+            // One last smoothing, so a correction never shows as a jolt.
+            let most = max(0.2, 2 * speed.rate / motor.fullRate / speed.ramp) * dt
+            output += min(max((target - output) * min(1, dt / 0.09), -most), most)
+            if target == 0, output < 0.003 { output = 0 }
+
+            learn(now: now, speed: speed, left: left, rate: measured(0.6))
+            if output >= min(0.09, speed.maxThrow), now - pressedAt > 1.2, measured(0.5) < 0.25 {
                 output = 0
-            case .stopping:
-                output -= max(output, 0.02) * dt / 0.12 + 0.01 * dt
-                if output <= 0.02 { output = 0; mode = .idle }
-            case .hold:
-                let first = learned[speed.rawValue] ?? speed.rate / GimbalArrowDrive.assumedFullRate
-                let age = now - pressedAt - GimbalArrowDrive.holdDelay
-                if age < 0.25 {
-                    output = max(output, first * age / 0.25)
-                } else {
-                    output += (limit - measured) / GimbalArrowDrive.assumedFullRate * 2.5 * dt
-                    if left >= GimbalArrowDrive.edgeZone, age > 1, abs(measured - speed.rate) < speed.rate * 0.1 {
-                        learned[speed.rawValue] = output
-                    }
+                speedNow = 0
+                mode = down ? .blocked : .idle
+            }
+            if finished, output == 0, let since = plannedAt, now - since > 0.3, wanted == 0 {
+                // A tap that went too far or not far enough corrects the next one.
+                if mode == .step, goal > 0, now - pressedAt > 0.5 {
+                    motor.fullRate *= min(max((traveled / goal).squareRoot(), 0.8), 1.25)
+                    motor = motor.sane
                 }
-                output = min(max(output, 0.008), speed.maxThrow)
-                if left < GimbalArrowDrive.edgeZone { output = min(output, max(first * limit / speed.rate, 0.03)) }
-                noteStall(measured: measured, since: pressedAt + GimbalArrowDrive.holdDelay, now: now, dt: dt, speed: speed)
-            case .step:
-                let done = abs(live - start)
-                let remaining = goal - done
-                // Reports trail the motor: stop early by what it still travels.
-                let coast = max(0.05, measured * 0.12)
-                if remaining <= coast {
-                    output = 0
-                    let since = restedAt ?? now
-                    restedAt = since
-                    if now - since >= 0.3 { mode = .idle }
-                } else if let since = restedAt {
-                    // Short of the goal after coming to rest: nudge on, never back.
-                    output = 0
-                    if now - since >= 0.3 {
-                        if remaining > max(0.15, goal * 0.1), retries < 3 { restedAt = nil; retries += 1; boost = 0 }
-                        else { mode = .idle }
-                    }
-                } else if remaining <= GimbalArrowDrive.fineZone {
-                    // The last degree goes in single short pulses, each one checked before the next.
-                    output = 0
-                    if let at = pulseAt, now - at < 0.24 { break }
-                    if pulseAt != nil {
-                        if done - pulseFrom < 0.05 { boost += 0.015 } else if done - pulseFrom > 0.3 { boost = max(0, boost - 0.01) }
-                    } else if measured > 1 { break }
-                    guard boost <= 0.15 else { mode = down ? .blocked : .idle; break }
-                    pulseAt = now
-                    pulseFrom = done
-                    output = min(GimbalArrowDrive.minThrow + boost, speed.maxThrow)
-                } else {
-                    let wanted = min(limit, max(1.5, remaining * 3))
-                    output = max(GimbalArrowDrive.minThrow, wanted / GimbalArrowDrive.assumedFullRate) + boost
-                    output = min(output, speed.maxThrow)
-                    if measured < 0.4 { boost += 0.1 * dt } else if measured > wanted { boost = max(0, boost - 0.3 * dt) }
-                    noteStall(measured: measured, since: pressedAt, now: now, dt: dt, speed: speed)
-                }
+                mode = .idle
             }
         }
 
-        private mutating func noteStall(measured: Double, since: Double, now: Double, dt: Double, speed: Speed) {
-            if mode == .hold, measured < 0.4 { output = min(output + 0.1 * dt, speed.maxThrow) }
-            guard now - since > 0.9, measured < 0.3, output >= min(0.1, speed.maxThrow) else { return }
-            output = 0
-            mode = down ? .blocked : .idle
+        private mutating func learn(now: Double, speed: Speed, left: Double, rate: Double) {
+            guard mode == .hold, speedNow >= speed.rate * 0.99, left > 20 else { steadySince = nil; return }
+            let since = steadySince ?? now
+            steadySince = since
+            guard now - since > 0.8, rate > 0.5, output > motor.idleThrow + 0.004 else { return }
+            motor.fullRate += (rate / (output - motor.idleThrow) - motor.fullRate) * 0.03
+            motor = motor.sane
         }
     }
 
@@ -172,17 +201,22 @@ public struct GimbalArrowDrive: Equatable, Sendable {
     private var pan = Axis()
     private var tilt = Axis()
 
-    public init(bounds: MotionBounds, speed: Speed) {
+    public init(bounds: MotionBounds, speed: Speed, motors: [Motor] = []) {
         self.bounds = bounds
         self.speed = speed
+        if motors.count == 2 { pan.motor = motors[0].sane; tilt.motor = motors[1].sane }
     }
 
-    /// Forgets the running move, keeps what was learned about the motor.
+    /// Pan and tilt, to store between sessions.
+    public var motors: [Motor] { [pan.motor, tilt.motor] }
+
+    /// Forgets the running move, keeps what was learned about the motors.
     public mutating func cancel() {
         for axis in [\GimbalArrowDrive.pan, \GimbalArrowDrive.tilt] {
             self[keyPath: axis].mode = .idle
             self[keyPath: axis].down = false
             self[keyPath: axis].output = 0
+            self[keyPath: axis].speedNow = 0
         }
     }
 

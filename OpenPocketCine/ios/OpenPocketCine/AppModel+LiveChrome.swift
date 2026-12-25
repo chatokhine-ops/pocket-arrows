@@ -85,7 +85,7 @@ extension AppModel: LiveChromeHost {
     var gimbalPanelOpen: Bool { liveGimbalPanel != .none }
     var multiviewBorrowed: Bool { session.isMultiviewBorrowed }
     func openSettings() { shell.open(.settings) }
-    func openMedia() {}
+    func openMedia() { shell.open(.media) }
     func resetFocusPoint() { session.resetFocusPoint() }
     func unlockAutoExposure() { session.unlockAutoExposure() }
 

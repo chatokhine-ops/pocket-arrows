@@ -38,7 +38,7 @@
             let visibility = MonitorSystemControlsVisibility(
                 lock: host.multiviewExit != nil || host.chromeSectionMounts(.lockButton),
                 settings: host.chromeSectionMounts(.railSettings),
-                media: false,
+                media: host.chromeSectionMounts(.railMedia),
                 record: host.chromeSectionMounts(.railRecord)
             ).resolved(
                 locked: locked, recording: host.control.isRecording,

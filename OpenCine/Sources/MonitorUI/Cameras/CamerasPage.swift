@@ -257,6 +257,10 @@
                         .accessibilityLabel(localized("Watch a feed")).accessibilityIdentifier(
                             "cameras.watchFeed")
                 }
+                if headerButtons.contains(.media) {
+                    Button(action: onMedia) { headerIcon(.film, tablet: tablet) }
+                        .accessibilityLabel(localized("Media library")).accessibilityIdentifier("cameras.media")
+                }
                 if headerButtons.contains(.settings) {
                     Button(action: onSettings) { headerIcon(.settings, tablet: tablet) }
                         .accessibilityLabel(localized("Settings")).accessibilityIdentifier("cameras.settings")
