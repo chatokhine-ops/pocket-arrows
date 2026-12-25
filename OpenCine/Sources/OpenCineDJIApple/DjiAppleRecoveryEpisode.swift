@@ -60,7 +60,7 @@ public final class DjiAppleRecoveryEpisode {
 
     /// DJI's attempt bounds: the whole automatic budget, and a ceiling per transport stage.
     public static let attemptDeadline = SessionRecoveryEpisode.AttemptDeadline(
-        attempt: .seconds(SessionRecoveryPolicy.automaticRecoveryBudgetSeconds),
+        attempt: .seconds(180),
         stages: [
             .joiningNetwork: deadline(for: .joiningWiFi), .openingLink: deadline(for: .openingDatalink),
             .live: deadline(for: .live), .connecting: deadline(for: .other),

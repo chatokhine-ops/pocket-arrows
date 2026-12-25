@@ -208,6 +208,9 @@
         }
     }
 
+    /// Whether a zoom key is down, shared with the running zoom.
+    @MainActor private final class ZoomHold { var down = false }
+
     /// TURN SPEED and ZOOM SPEED, chosen before a move, and the two zoom keys.
     struct LiveMoveSpeedPanel<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
         static var size: CGSize { CGSize(width: 190, height: 124) }
@@ -218,6 +221,8 @@
         @AppStorage("GimbalArrows.turnSpeed") private var turnSpeed = 1
         @AppStorage("GimbalArrows.zoomSpeed") private var zoomSpeed = 1
         @State private var zooming: Task<Void, Never>?
+        @State private var zoomHeld = ZoomHold()
+        @State private var zoomDirection = true
 
         var body: some View {
             VStack(alignment: .trailing, spacing: 6) {
@@ -282,7 +287,7 @@
 
         private func zoomKey(_ symbol: String, _ title: String, zoomIn: Bool) -> some View {
             HoldKey(title: title) { down in
-                if down, enabled { startZoom(zoomIn: zoomIn) } else { endZoom() }
+                if down, enabled { startZoom(zoomIn: zoomIn) } else if zoomDirection == zoomIn { releaseZoom() }
             } label: { down in
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .bold))
@@ -295,25 +300,35 @@
         }
 
         private func startZoom(zoomIn: Bool) {
+            // The same key again while the zoom still breathes out: it gathers speed from there.
+            if zooming != nil, zoomDirection == zoomIn { zoomHeld.down = true; return }
             endZoom()
             GimbalMoveOwner.stopAll()
             let anchor = max(host.zoomFactor, 1)
             let limit = host.zoomStops.last ?? 1
-            let speed = ZoomDrive.Speed(rawValue: zoomSpeed) ?? .one
+            let held = zoomHeld
+            held.down = true
+            zoomDirection = zoomIn
             host.zoomPinchWillBegin()
             zooming = Task { @MainActor [weak host = host] in
-                var factor = anchor
+                var glide = ZoomGlide(from: anchor, zoomIn: zoomIn, max: limit)
                 var last = ProcessInfo.processInfo.systemUptime
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+                while !Task.isCancelled, !glide.finished {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
                     guard let host else { return }
                     let time = ProcessInfo.processInfo.systemUptime
-                    factor = ZoomDrive.next(factor, zoomIn: zoomIn, speed: speed, dt: time - last, max: limit)
+                    let speed = ZoomDrive.Speed(rawValue: zoomSpeed) ?? .one
+                    let factor = glide.tick(dt: time - last, held: held.down, speed: speed)
                     last = time
                     host.updateZoomPinch(magnification: factor / anchor)
                 }
+                guard !Task.isCancelled else { return }
+                endZoom()
             }
         }
+
+        /// The key is up: the zoom slows down by itself.
+        private func releaseZoom() { zoomHeld.down = false }
 
         private func endZoom() {
             guard let task = zooming else { return }

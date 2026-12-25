@@ -53,7 +53,8 @@ public struct SessionDropStormGuard: Sendable, Equatable {
     public init() {}
 
     public static let windowSeconds: Double = 120
-    public static let pauseAfterDrops = 3
+    /// Mimono: one operator, one camera. Keep trying through a bad minute on stage.
+    public static let pauseAfterDrops = 12
 
     public mutating func noteDrop(now: Double) -> Bool {
         dropTimesSeconds.append(now)
@@ -93,19 +94,18 @@ public struct SessionRecoveryPolicy: Sendable, Equatable {
 
     public init(
         backoff: ReconnectBackoff = ReconnectBackoff(baseSeconds: 0.5, maxSeconds: 8),
-        maxAutomaticAttempts: Int = 8
+        maxAutomaticAttempts: Int = 200
     ) {
         self.backoff = backoff
         self.maxAutomaticAttempts = max(0, maxAutomaticAttempts)
     }
 
-    /// Retry at once, then 0.5s → 8s jittered, giving up after 8 attempts.
-    /// Long enough to ride out a camera power cycle; short enough that a
-    /// camera that is gone stops burning the radio.
+    /// Retry at once, then 0.5s → 8s jittered, for as long as the time budget lasts: a concert
+    /// must not end on a question on the screen.
     public static let monitor = SessionRecoveryPolicy()
     /// Total elapsed budget including discovery, joins and retry backoff.
     /// Per-stage deadlines must not multiply into an indefinite recovery screen.
-    public static let automaticRecoveryBudgetSeconds: Double = 180
+    public static let automaticRecoveryBudgetSeconds: Double = 1800
     /// How often a recovery asks a body that refused a session because it is recording. The
     /// refusal costs the take nothing, so the episode keeps asking until the take ends; 5 s keeps
     /// the radio quiet and brings the picture back soon after the operator stops.

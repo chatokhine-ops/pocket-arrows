@@ -19,7 +19,7 @@ public struct GimbalArrowDrive: Equatable, Sendable {
         /// The strongest throw this speed may ever use.
         public var maxThrow: Double { switch self { case .one: 0.2; case .two: 0.4; case .three: 0.8 } }
         /// Seconds from rest to full rate, and back.
-        var ramp: Double { switch self { case .one: 0.6; case .two: 0.7; case .three: 0.9 } }
+        var ramp: Double { switch self { case .one: 0.7; case .two: 0.8; case .three: 1.0 } }
     }
 
     /// Joystick throws, -1...1: x right, y up, as seen in the picture.
@@ -138,7 +138,9 @@ public struct GimbalArrowDrive: Equatable, Sendable {
                 let room = max(0, left - speedNow * 2 * GimbalArrowDrive.latency)
                 limit = min(limit, max(GimbalArrowDrive.edgeRate, (acceleration * room).squareRoot()))
             }
-            let change = acceleration * dt
+            // The first moments are the softest: the push grows from nothing, like a slow attack.
+            let onset = 0.12 + 0.88 * min(1, max(0, now - pressedAt) / 0.45)
+            let change = acceleration * dt * (limit > speedNow ? onset : 1)
             speedNow += min(max(limit - speedNow, -max(change, speedNow * dt / 0.15)), change)
             plan += speedNow * dt
             if mode == .step, !down, goal - plan < 0.02 || (speedNow < 0.05 && plan > 0) { plan = goal; speedNow = 0 }
@@ -183,7 +185,7 @@ public struct GimbalArrowDrive: Equatable, Sendable {
                 motor.idleThrow += kept
                 boost = down ? boost - kept : 0
             }
-            if !moved, wanted > 0, mode != .stopping, now - pressedAt > 0.3 { boost += 0.08 * dt }
+            if !moved, wanted > 0, mode != .stopping, plan > 0.3 { boost += 0.08 * dt }
 
             let target = wanted <= 0 ? 0
                 : min(wanted / motor.rate(at: speed) + (motor.idleThrow + boost) * min(1, wanted / 0.6), speed.maxThrow)
@@ -291,5 +293,47 @@ public enum ZoomDrive {
     ) -> Double {
         let ratio = pow(2, min(Swift.max(dt, 0), 0.2) / speed.secondsPerDoubling)
         return min(Swift.max(zoomIn ? factor * ratio : factor / ratio, 1), Swift.max(limit, 1))
+    }
+}
+
+/// One held zoom key: the zoom breathes in, runs evenly and breathes out after the key is let go,
+/// and it slows down before either end of the range.
+public struct ZoomGlide: Equatable, Sendable {
+    /// Seconds from rest to full speed, and from full speed to rest.
+    static let attack = 0.9
+    static let release = 0.6
+    /// A tap runs at least this long, so it still shows.
+    static let shortest = 0.35
+
+    public private(set) var factor: Double
+    public let zoomIn: Bool
+    private let limit: Double
+    private var phase = 0.0
+    private var age = 0.0
+    public private(set) var finished = false
+
+    public init(from factor: Double, zoomIn: Bool, max limit: Double) {
+        self.limit = Swift.max(limit, 1)
+        self.factor = min(Swift.max(factor, 1), self.limit)
+        self.zoomIn = zoomIn
+    }
+
+    public mutating func tick(dt: TimeInterval, held: Bool, speed: ZoomDrive.Speed) -> Double {
+        let dt = min(Swift.max(dt, 0), 0.2)
+        guard !finished else { return factor }
+        age += dt
+        if held || age < Self.shortest { phase = min(1, phase + dt / Self.attack) } else { phase -= dt / Self.release }
+        guard phase > 0 else { finished = true; return factor }
+        // Flat at both ends, so neither the start nor the stop has an edge.
+        var rate = phase * phase * (3 - 2 * phase) / speed.secondsPerDoubling
+        let room = zoomIn ? log2(limit / factor) : log2(factor)
+        rate = min(rate, room / 0.3)
+        if room < 0.003 {
+            factor = zoomIn ? limit : 1
+            finished = !held
+            return factor
+        }
+        factor = min(Swift.max(factor * pow(2, (zoomIn ? rate : -rate) * dt), 1), limit)
+        return factor
     }
 }

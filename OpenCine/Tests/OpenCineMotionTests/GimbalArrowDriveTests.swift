@@ -172,4 +172,27 @@ final class GimbalArrowDriveTests: XCTestCase {
         XCTAssertEqual(ZoomDrive.next(2, zoomIn: true, speed: .three, dt: 0.05, max: 2), 2)
         XCTAssertEqual(ZoomDrive.next(1, zoomIn: false, speed: .three, dt: 0.05, max: 2), 1)
     }
+
+    func testZoomBreathesInAndOut() {
+        for speed in ZoomDrive.Speed.allCases {
+            for zoomIn in [true, false] {
+                var z = ZoomGlide(from: zoomIn ? 1 : 4, zoomIn: zoomIn, max: 4)
+                var rates: [Double] = [], last = z.factor
+                for i in 0..<120 {
+                    let next = z.tick(dt: 0.05, held: i < 40, speed: speed)
+                    rates.append(abs(log2(next / last)) / 0.05 * speed.secondsPerDoubling); last = next
+                }
+                XCTAssertLessThan(rates[1], 0.06)
+                XCTAssertLessThan(zip(rates, rates.dropFirst()).map { abs($1 - $0) }.max()!, 0.14)
+                XCTAssertTrue(z.finished)
+                XCTAssertEqual(rates.last!, 0)
+            }
+        }
+        var end = ZoomGlide(from: 3.5, zoomIn: true, max: 4)
+        for _ in 0..<200 { _ = end.tick(dt: 0.05, held: true, speed: .three) }
+        XCTAssertEqual(end.factor, 4)
+        var tap = ZoomGlide(from: 1, zoomIn: true, max: 4)
+        for i in 0..<60 { _ = tap.tick(dt: 0.05, held: i < 1, speed: .three) }
+        XCTAssertGreaterThan(tap.factor, 1.01)
+    }
 }
