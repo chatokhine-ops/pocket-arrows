@@ -176,9 +176,8 @@ enum OperatorPrefs {
     }
 
     static var shutterUsesAngle: Bool {
-        // Mimono shows the shutter as a time (1/50) only, also where an angle was chosen before.
-        get { false }
-        set { _ = newValue }
+        get { capture.shutterUsesAngle }
+        set { capture.shutterUsesAngle = newValue }
     }
 
     static var shutterAngleDegrees: Double {

@@ -750,6 +750,7 @@
         private var modeTabs: [String] {
             switch sheet {
             case .iso where offersIsoAuto: ["Auto", "Manual"]
+            case .shutter where !isEvSheet && !isPhoto: ["Speed", "Angle"]
             case .wb: ["Mode", "Kelvin", "Tint"]
             case .audio: host.audioService?.fields.map(\.title) ?? []
             case .resolution where !isPhoto: formatResolutions.map(\.tabTitle)
