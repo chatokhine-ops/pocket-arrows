@@ -326,15 +326,23 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
             let stick = a.rect(a.cluster.stick)
             let panel = LiveMoveSpeedPanel<Host, Host.Palette>.size
             let drives = !a.locked && !host.coverOpen && a.interactive && !a.capturePresented
-            LiveMoveSpeedPanel<Host, Host.Palette>(host: host, enabled: drives, showsZoom: a.source.zoom == true)
-                .liveModuleFrame(CGRect(x: stick.minX - 10 - panel.width, y: stick.maxY - 64 - panel.height,
-                    width: panel.width, height: panel.height), alignment: .bottomTrailing)
+            MovablePanel(name: "speeds", base: CGRect(x: stick.maxX - max(stick.width, 118) - 10 - panel.width, y: stick.maxY - 64 - panel.height,
+                width: panel.width, height: panel.height), viewport: a.layout.viewport) { handle in
+                LiveMoveSpeedPanel<Host, Host.Palette>(host: host, enabled: drives, showsZoom: a.source.zoom == true, handle: handle)
+            }
+                .id("live-speed-panel-\(a.layout.viewport.height > a.layout.viewport.width)")
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
-            LiveGimbalArrows<Host, Host.Palette>(host: host, enabled: drives, side: stick.width)
-                .id("live-gimbal-arrows").transaction(value: a.orientation) { $0.animation = nil }
-                .chromeEditable(.gimbalStick, editing: a.editing, in: Host.self).liveModuleFrame(a.rect(a.cluster.stick))
+            // A thumb needs larger keys than the joystick ring; they stay clear of the zoom chip above.
+            let side = max(stick.width, 118)
+            MovablePanel(name: "arrows", base: CGRect(x: stick.maxX - side, y: stick.maxY + 8 - side, width: side, height: side),
+                viewport: a.layout.viewport) { handle in
+                LiveGimbalArrows<Host, Host.Palette>(host: host, enabled: drives, side: side, handle: handle)
+                    .chromeEditable(.gimbalStick, editing: a.editing, in: Host.self)
+            }
+                .id("live-gimbal-arrows-\(a.layout.viewport.height > a.layout.viewport.width)")
+                .transaction(value: a.orientation) { $0.animation = nil }
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 // After the zoom fade, so a picker or the zoom dial still hides it from VoiceOver.

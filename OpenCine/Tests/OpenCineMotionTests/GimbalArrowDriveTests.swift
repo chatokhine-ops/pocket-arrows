@@ -1,97 +1,116 @@
 import XCTest
 @testable import OpenCineMotion
 
+/// A gimbal with an unknown gain, a throw it ignores, late reports, noise-free angles in 0.1
+/// degree steps and hard ends.
+private struct FakeGimbal {
+    var fullRate: Double
+    var dead: Double
+    var delay = 2
+    var yaw = 0.0, pitch = 0.0
+    var pan = -48.0...225.0, tilt = -44.0...70.0
+    var velocity = (0.0, 0.0)
+    var hitSpeed = 0.0
+    var history: [GimbalWaypoint] = []
+
+    mutating func move(_ out: GimbalArrowDrive.Output, dt: Double) {
+        func rate(_ u: Double) -> Double { abs(u) < dead ? 0 : u * fullRate }
+        velocity.0 += (rate(out.x) - velocity.0) * 0.6
+        velocity.1 += (rate(out.y) - velocity.1) * 0.6
+        let y = yaw + velocity.0 * dt
+        if !pan.contains(y) { hitSpeed = max(hitSpeed, abs(velocity.0)); velocity.0 = 0 }
+        yaw = min(max(y, pan.lowerBound), pan.upperBound)
+        pitch = min(max(pitch + velocity.1 * dt, tilt.lowerBound), tilt.upperBound)
+        history.append(GimbalWaypoint(yawDeg: (yaw * 10).rounded() / 10, pitchDeg: (pitch * 10).rounded() / 10, zoom: 1))
+    }
+    var report: GimbalWaypoint {
+        history.isEmpty ? GimbalWaypoint(yawDeg: yaw, pitchDeg: pitch, zoom: 1) : history[max(0, history.count - 1 - delay)]
+    }
+}
+
 final class GimbalArrowDriveTests: XCTestCase {
     private let bounds = MotionBounds(pan: -48...225, tilt: -44...70)
-    private func live(_ yaw: Double = 0, _ pitch: Double = 0) -> GimbalWaypoint {
-        GimbalWaypoint(yawDeg: yaw, pitchDeg: pitch, zoom: 1, nativePitchDeg: 170)
-    }
-    /// Runs the 20 Hz pump and returns every target.
-    private func run(_ d: inout GimbalArrowDrive, from t: inout Double, seconds: Double, invert: Bool = false)
-        -> [GimbalWaypoint] {
-        var out: [GimbalWaypoint] = []
-        for _ in 0..<Int((seconds / 0.05).rounded()) {
-            t += 0.05
-            guard let p = d.tick(at: t, dt: 0.05, invertPan: invert) else { break }
-            out.append(p)
+    private let gimbals = [60.0, 120, 200].flatMap { rate in [0.01, 0.04].map { FakeGimbal(fullRate: rate, dead: $0) } }
+
+    private func run(_ d: inout GimbalArrowDrive, _ g: inout FakeGimbal, _ t: inout Double, _ seconds: Double)
+        -> [GimbalArrowDrive.Output] {
+        (0..<Int((seconds / 0.04).rounded())).map { _ in
+            t += 0.04
+            let out = d.tick(at: t, dt: 0.04, live: g.report)
+            g.move(out, dt: 0.04)
+            return out
         }
-        return out
     }
 
-    func testTapTurnsExactlyOneStepThenEnds() throws {
+    func testTapMovesAboutOneStepAndNeverBack() {
         for speed in GimbalArrowDrive.Speed.allCases {
-            var d = try XCTUnwrap(GimbalArrowDrive(live: live(), bounds: bounds, speed: speed))
-            var t = 0.0
-            d.press(.right, at: t, invertPan: false); d.release(.right)
-            let path = run(&d, from: &t, seconds: 6)
-            XCTAssertEqual(path.last!.yawDeg, speed.step, accuracy: 1e-9)
-            XCTAssertEqual(path.last!.pitchDeg, 0)
-            XCTAssertLessThan(Double(path.count) * 0.05, 3)
-            XCTAssertTrue(zip(path, path.dropFirst()).allSatisfy { $0.yawDeg <= $1.yawDeg })
-        }
-    }
-
-    func testFastTapsAddUpExactly() throws {
-        var d = try XCTUnwrap(GimbalArrowDrive(live: live(), bounds: bounds, speed: .two))
-        var t = 0.0, path: [GimbalWaypoint] = []
-        for _ in 0..<5 {
-            d.press(.left, at: t, invertPan: false); d.release(.left)
-            path += run(&d, from: &t, seconds: 0.1)
-        }
-        path += run(&d, from: &t, seconds: 5)
-        XCTAssertEqual(path.last!.yawDeg, -10, accuracy: 1e-9)
-    }
-
-    func testHoldTurnsAtTheChosenRateAndStopsSoftly() throws {
-        for speed in GimbalArrowDrive.Speed.allCases {
-            var d = try XCTUnwrap(GimbalArrowDrive(live: live(), bounds: bounds, speed: speed))
-            var t = 0.0
-            d.press(.right, at: t, invertPan: false)
-            let moving = run(&d, from: &t, seconds: 3)
-            let n = moving.count
-            XCTAssertEqual((moving[n - 1].yawDeg - moving[n - 21].yawDeg), speed.rate, accuracy: 0.01)
-            d.release(.right)
-            let stop = run(&d, from: &t, seconds: 3)
-            XCTAssertLessThanOrEqual(stop.last!.yawDeg - moving.last!.yawDeg, speed.rate * 0.25)
-            XCTAssertGreaterThanOrEqual(stop.last!.yawDeg, moving.last!.yawDeg)
-            let all = [moving.last!] + stop
-            for (a, b) in zip(all, all.dropFirst()) {
-                XCTAssertLessThanOrEqual(abs(b.yawDeg - a.yawDeg), speed.rate * 0.05 + 1e-6)
+            for fresh in gimbals {
+                var g = fresh, t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: speed)
+                d.press(.right, at: t, live: g.report)
+                var out = run(&d, &g, &t, 0.12)
+                d.release(.right)
+                out += run(&d, &g, &t, 6)
+                XCTAssertEqual(g.yaw, speed.step, accuracy: max(0.45, speed.step * 0.25), "\(speed) \(fresh.fullRate) \(fresh.dead)")
+                XCTAssertTrue(out.allSatisfy { $0.x >= 0 && $0.x <= speed.maxThrow && $0.y == 0 })
+                XCTAssertTrue(d.isIdle)
+                XCTAssertTrue(out.last!.resting)
             }
         }
     }
 
-    func testTiltMovesNativePitchTheOtherWayAndLeavesPan() throws {
-        var d = try XCTUnwrap(GimbalArrowDrive(live: live(12, 5), bounds: bounds, speed: .three))
-        var t = 0.0
-        d.press(.up, at: t, invertPan: false); d.release(.up)
-        let last = run(&d, from: &t, seconds: 5).last!
-        XCTAssertEqual(last.pitchDeg, 10, accuracy: 1e-9)
-        XCTAssertEqual(last.nativePitchDeg!, 165, accuracy: 1e-9)
-        XCTAssertEqual(last.yawDeg, 12)
+    func testHoldSettlesOnTheChosenRateAndStops() {
+        for speed in GimbalArrowDrive.Speed.allCases {
+            for fresh in gimbals where fresh.fullRate * speed.maxThrow > speed.rate * 1.1 && fresh.dead * fresh.fullRate < speed.rate {
+                var g = fresh, t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: speed)
+                d.press(.right, at: t, live: g.report)
+                _ = run(&d, &g, &t, 3)
+                let a = g.yaw
+                _ = run(&d, &g, &t, 1)
+                XCTAssertEqual(g.yaw - a, speed.rate, accuracy: speed.rate * 0.35, "\(speed) \(fresh.fullRate) \(fresh.dead)")
+                let atRelease = g.yaw
+                d.release(.right)
+                let out = run(&d, &g, &t, 2)
+                XCTAssertLessThan(g.yaw - atRelease, speed.rate * 0.5 + 0.5)
+                XCTAssertTrue(out.last!.resting && d.isIdle)
+            }
+        }
     }
 
-    func testInvertedPictureStillTurnsTowardTheArrow() throws {
-        var d = try XCTUnwrap(GimbalArrowDrive(live: live(90), bounds: bounds, speed: .two))
-        var t = 0.0
-        d.press(.right, at: t, invertPan: true); d.release(.right)
-        XCTAssertEqual(run(&d, from: &t, seconds: 5, invert: true).last!.yawDeg, 88, accuracy: 1e-9)
+    func testSlowsBeforeTheEndThenLetsGoAndComesBack() {
+        for fresh in gimbals {
+            var g = fresh
+            g.yaw = 170
+            var t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: .three)
+            d.press(.right, at: t, live: g.report)
+            let out = run(&d, &g, &t, 25)
+            XCTAssertLessThan(g.hitSpeed, 15, "\(fresh.fullRate)")
+            XCTAssertTrue(out.last!.blocked && out.last!.resting)
+            d.release(.right)
+            d.press(.left, at: t, live: g.report)
+            _ = run(&d, &g, &t, 1.5)
+            XCTAssertLessThan(g.yaw, 224)
+        }
     }
 
-    func testNeverLeavesTheReach() throws {
-        var d = try XCTUnwrap(GimbalArrowDrive(live: live(220, 65), bounds: bounds, speed: .three))
-        var t = 0.0
-        d.press(.right, at: t, invertPan: false); d.press(.up, at: t, invertPan: false)
-        let path = run(&d, from: &t, seconds: 4)
-        XCTAssertTrue(path.allSatisfy(bounds.contains))
-        XCTAssertEqual(path.last!.yawDeg, 225)
-        XCTAssertEqual(path.last!.pitchDeg, 70)
+    func testLeavesAnEndItStartsOnEvenPastTheKnownRange() {
+        var g = FakeGimbal(fullRate: 120, dead: 0.01)
+        g.pan = -60...240
+        g.yaw = 235
+        var t = 0.0, d = GimbalArrowDrive(bounds: bounds, speed: .two)
+        d.press(.left, at: t, live: g.report)
+        _ = run(&d, &g, &t, 3)
+        XCTAssertLessThan(g.yaw, 232)
     }
 
-    func testRejectsPoseItCannotDriveFrom() {
-        XCTAssertNil(GimbalArrowDrive(live: live(0, 80), bounds: bounds, speed: .one))
-        XCTAssertNil(GimbalArrowDrive(
-            live: GimbalWaypoint(yawDeg: 0, pitchDeg: 0, zoom: 1), bounds: bounds, speed: .one))
+    func testTiltMovesAlone() {
+        var g = FakeGimbal(fullRate: 120, dead: 0.01), t = 0.0
+        var d = GimbalArrowDrive(bounds: bounds, speed: .three)
+        d.press(.down, at: t, live: g.report)
+        _ = run(&d, &g, &t, 0.1)
+        d.release(.down)
+        _ = run(&d, &g, &t, 4)
+        XCTAssertEqual(g.pitch, -5, accuracy: 1.25)
+        XCTAssertEqual(g.yaw, 0)
     }
 
     func testZoomDoublesInTheChosenTimeAndStaysInRange() {

@@ -6,81 +6,115 @@
     import OpenCineMotion
     import SwiftUI
 
-    /// Streams the arrow keys' absolute targets to the camera. Uses the same guarded target stream
-    /// as Phone Control, so locks, stale video, limits and other inputs stop it the same way.
+    typealias GimbalArrowHost = GimbalStickHost & GimbalPanelHost
+
+    /// Turns arrow presses into joystick throws at the operator's speed, 25 times a second, with
+    /// the camera's reported pose closing the loop. It uses the joystick's own path, so every lock,
+    /// stale picture and end of travel is handled the way it is for the joystick.
     @MainActor @Observable final class GimbalArrowController {
-        private(set) var pressed: Set<GimbalArrowDrive.Arrow> = []
-        @ObservationIgnored private weak var host: (any TeachRepeatHost)?
-        @ObservationIgnored private var owner: ObjectIdentifier?
-        @ObservationIgnored private var drive: GimbalArrowDrive?
-        @ObservationIgnored private var token: UInt64?
+        @ObservationIgnored private weak var host: (any GimbalArrowHost)?
+        @ObservationIgnored private var drive = GimbalArrowDrive(
+            bounds: MotionBounds(pan: -48...225, tilt: -44...70), speed: .one)
         @ObservationIgnored private var pump: Task<Void, Never>?
         @ObservationIgnored private var last = 0.0
-        @ObservationIgnored private var invertPan = false
+        /// Straight throw, no rest zone: the drive already shapes it.
+        private static let mapping = GimbalStick.Mapping(deadzone: 0, curve: .linear)
 
         private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-        private static func invert(_ host: any TeachRepeatHost) -> Bool {
-            guard let panel = host as? any GimbalPanelHost else { return false }
-            return GimbalStick.liveInvertPan(
-                poseInvert: panel.gimbalPoseInvertPan, assistMirror: panel.assistMirrorsHorizontally)
-        }
-
-        /// False when the camera cannot take exact targets now.
-        func press(_ arrow: GimbalArrowDrive.Arrow, speed: GimbalArrowDrive.Speed, host: any TeachRepeatHost) -> Bool {
-            if drive == nil || owner != host.teachSessionID {
-                stop()
-                host.teachController?.cancel()
-                guard let id = host.teachSessionID, let bounds = host.motionCapabilities?.bounds,
-                    let live = host.teachFeedback,
-                    let fresh = GimbalArrowDrive(live: live, bounds: bounds, speed: speed),
-                    let stream = host.beginTeachTargets(zoom: false)
-                else { return false }
-                self.host = host
-                owner = id
-                drive = fresh
-                token = stream
-                invertPan = Self.invert(host)
-                last = now
-                pump = Task { @MainActor [weak self] in
-                    while !Task.isCancelled {
-                        guard let self, self.drive != nil else { return }
-                        self.tick()
-                        do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-                    }
+        /// False when the camera does not report where it points.
+        func press(_ arrow: GimbalArrowDrive.Arrow, speed: GimbalArrowDrive.Speed, host: any GimbalArrowHost) -> Bool {
+            guard let live = host.overlayGimbalWaypoint else { stop(); return false }
+            self.host = host
+            drive.speed = speed
+            drive.press(arrow, at: now, live: live)
+            guard pump == nil else { return true }
+            last = now
+            pump = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    guard let self, self.pump != nil else { return }
+                    self.tick()
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
                 }
             }
-            drive?.speed = speed
-            drive?.press(arrow, at: now, invertPan: invertPan)
-            pressed.insert(arrow)
             return true
         }
 
-        func release(_ arrow: GimbalArrowDrive.Arrow) {
-            pressed.remove(arrow)
-            drive?.release(arrow)
-        }
+        func release(_ arrow: GimbalArrowDrive.Arrow) { drive.release(arrow) }
 
         func stop() {
+            guard pump != nil else { return }
             pump?.cancel()
             pump = nil
-            if let token, let host, host.teachSessionID == owner { host.endTeachTargets(token: token) }
-            token = nil
-            drive = nil
-            owner = nil
+            drive.cancel()
+            host?.gimbalScreenHeld = false
+            host?.endGimbalStick()
             host = nil
-            if !pressed.isEmpty { pressed = [] }
         }
 
         private func tick() {
             let time = now
-            // A lost picture, a lock, another input or a turned picture ends the move at once.
-            guard let host, let token, host.teachSessionID == owner, host.teachFeedback != nil,
-                Self.invert(host) == invertPan
-            else { return stop() }
-            guard let target = drive?.tick(at: time, dt: time - last, invertPan: invertPan) else { return stop() }
+            // No fresh pose means no motion.
+            guard let host, let live = host.overlayGimbalWaypoint else { return stop() }
+            let out = drive.tick(at: time, dt: time - last, live: live)
             last = time
-            if !host.sendTeachTarget(target, zoom: nil, token: token) { stop() }
+            if drive.isIdle { return stop() }
+            if !host.gimbalScreenHeld { host.gimbalScreenHeld = true }
+            host.updateGimbalStick(x: out.x, y: out.y, mapping: Self.mapping)
+        }
+    }
+
+    /// Lets the operator drag a panel anywhere on the screen by its handle. The place is kept
+    /// separately for portrait and landscape.
+    struct MovablePanel<Content: View>: View {
+        typealias Handle = AnyGesture<Void>
+        let base: CGRect
+        let viewport: CGSize
+        @AppStorage private var stored: String
+        @State private var drag = CGSize.zero
+        private let content: (Handle) -> Content
+
+        init(name: String, base: CGRect, viewport: CGSize, @ViewBuilder content: @escaping (Handle) -> Content) {
+            self.base = base
+            self.viewport = viewport
+            self.content = content
+            let side = viewport.height > viewport.width ? "portrait" : "landscape"
+            _stored = AppStorage(wrappedValue: "", "MovablePanel.\(name).\(side)")
+        }
+
+        /// The saved center as a share of the screen, else the default place.
+        private var home: CGPoint {
+            let parts = stored.split(separator: " ").compactMap { Double($0) }
+            guard parts.count == 2 else { return CGPoint(x: base.midX, y: base.midY) }
+            return CGPoint(x: parts[0] * viewport.width, y: parts[1] * viewport.height)
+        }
+
+        private var place: CGPoint {
+            func inside(_ value: CGFloat, _ half: CGFloat, _ limit: CGFloat) -> CGFloat {
+                max(half + 4, min(value, limit - half - 4))
+            }
+            return CGPoint(
+                x: inside(home.x + drag.width, base.width / 2, viewport.width),
+                y: inside(home.y + drag.height, base.height / 2, viewport.height))
+        }
+
+        var body: some View {
+            content(AnyGesture(gesture.map { _ in () }))
+                .frame(width: base.width, height: base.height)
+                .scaleEffect(drag == .zero ? 1 : 1.04)
+                .position(place)
+        }
+
+        private var gesture: some Gesture<DragGesture.Value> {
+            DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                .onChanged { drag = $0.translation }
+                .onEnded { _ in
+                    let end = place
+                    if viewport.width > 0, viewport.height > 0 {
+                        stored = "\(Double(end.x / viewport.width)) \(Double(end.y / viewport.height))"
+                    }
+                    drag = .zero
+                }
         }
     }
 
@@ -108,10 +142,11 @@
     }
 
     /// Four arrows in place of the on-screen joystick: tap for one step, hold to turn.
-    struct LiveGimbalArrows<Host: LiveChromeHost, Palette: LiveChromePalette>: View {
+    struct LiveGimbalArrows<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
         let host: Host
         let enabled: Bool
         let side: CGFloat
+        let handle: AnyGesture<Void>
         @AppStorage("GimbalArrows.turnSpeed") private var turnSpeed = 1
         @State private var control = GimbalArrowController()
         @Environment(\.scenePhase) private var scenePhase
@@ -125,6 +160,13 @@
                 key(.down, "chevron.down", "Down").offset(y: third)
                 key(.left, "chevron.left", "Left").offset(x: -third)
                 key(.right, "chevron.right", "Right").offset(x: third)
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.text.opacity(0.7))
+                    .frame(width: third, height: third)
+                    .contentShape(Rectangle())
+                    .gesture(handle)
+                    .accessibilityLabel(Text(verbatim: "Move arrows"))
             }
             .frame(width: side, height: side)
             .allowsHitTesting(enabled)
@@ -137,14 +179,13 @@
             HoldKey(title: title) { down in
                 guard down else { return control.release(arrow) }
                 guard enabled else { return }
-                if let motion = host as? any TeachRepeatHost,
-                    control.press(arrow, speed: speed, host: motion) { return }
-                host.showControlNote("Arrows need live view, Follow or Tilt Locked mode, and tracking off")
+                if control.press(arrow, speed: speed, host: host) { return }
+                host.showControlNote("Waiting for the gimbal position. Try again in a moment.")
             } label: { down in
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(down ? Palette.onAccent : Palette.text)
-                    .frame(width: side / 3 + 6, height: side / 3 + 6)
+                    .frame(width: side / 3, height: side / 3)
                     .background(
                         down ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Color.black.opacity(0.45)),
                         in: RoundedRectangle(cornerRadius: 9))
@@ -153,11 +194,12 @@
     }
 
     /// TURN SPEED and ZOOM SPEED, chosen before a move, and the two zoom keys.
-    struct LiveMoveSpeedPanel<Host: LiveChromeHost, Palette: LiveChromePalette>: View {
+    struct LiveMoveSpeedPanel<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
         static var size: CGSize { CGSize(width: 190, height: 124) }
         let host: Host
         let enabled: Bool
         let showsZoom: Bool
+        let handle: AnyGesture<Void>
         @AppStorage("GimbalArrows.turnSpeed") private var turnSpeed = 1
         @AppStorage("GimbalArrows.zoomSpeed") private var zoomSpeed = 1
         @State private var zooming: Task<Void, Never>?
@@ -165,12 +207,20 @@
         var body: some View {
             VStack(alignment: .trailing, spacing: 6) {
                 row("TURN SPEED", $turnSpeed)
-                if showsZoom {
-                    row("ZOOM SPEED", $zoomSpeed)
-                    HStack(spacing: 6) {
+                if showsZoom { row("ZOOM SPEED", $zoomSpeed) }
+                HStack(spacing: 6) {
+                    if showsZoom {
                         zoomKey("minus", "Zoom out", zoomIn: false)
                         zoomKey("plus", "Zoom in", zoomIn: true)
                     }
+                    // The camera's own recenter, to leave an end of travel at once.
+                    Button { host.performGimbalDoubleTap() } label: {
+                        Image(systemName: "scope")
+                            .font(.system(size: 16, weight: .bold)).foregroundStyle(Palette.text)
+                            .frame(width: 44, height: 36)
+                            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Recenter"))
                 }
             }
             .padding(6)
@@ -185,7 +235,9 @@
                 Text(verbatim: title)
                     .font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(Palette.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(handle)
                 ForEach(1...3, id: \.self) { level in
                     let on = value.wrappedValue == level
                     Button { value.wrappedValue = level } label: {

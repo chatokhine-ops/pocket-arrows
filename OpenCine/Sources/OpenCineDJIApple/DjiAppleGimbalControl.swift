@@ -208,7 +208,12 @@ extension DjiAppleGimbalHost {
         return beginNativeTargets()
     }
 
+    /// This build drives a Pocket 3 only by joystick speed. An absolute angle threw one against its
+    /// end of travel (2026-12-25), so every feature that sends absolute angles stays off.
+    static let allowsAbsoluteTargets = false
+
     private func beginNativeTargets() -> UInt64? {
+        guard Self.allowsAbsoluteTargets else { return nil }
         guard let host, host.isLivePhase, !host.sessionRecovery.isRecovering,
             host.gimbalControlSceneActive, !host.isFeedWarming, host.hasGimbal, !host.isLocked,
             !host.gimbalMoveRunning, !stickHeld, !host.isBrowsingMedia, !host.isLiveVideoStale,
@@ -377,6 +382,7 @@ extension DjiAppleGimbalHost {
     /// Double-tap Level: one `0x04/0x14` move to the nearest world target (horizon or plumb),
     /// judged on the attitude quaternion. Roll is not commanded.
     public func levelToWorld() {
+        guard Self.allowsAbsoluteTargets else { return recenter() }
         guard let host, !host.isLocked else { return }
         let now = uptime()
         guard let tilt = levelReading.pitchDeg(now: now) else {
@@ -663,6 +669,7 @@ extension DjiAppleGimbalHost {
     }
 
     public func runProgrammedMove() {
+        guard Self.allowsAbsoluteTargets else { return }
         guard let host, host.gimbalControlSceneActive, host.hasGimbal, !host.isLocked else { return }
         if host.gimbalMoveRunning {
             cancelProgrammedMove()
