@@ -93,6 +93,37 @@ final class GimbalArrowDriveTests: XCTestCase {
         }
     }
 
+    /// Reports as late and uneven as over Wi-Fi, guessed ahead like the live pose, and a camera
+    /// whose joystick curve bends: a held arrow still turns at one speed.
+    func testHoldKeepsOneSpeedWhenReportsAreUneven() {
+        for speed in GimbalArrowDrive.Speed.allCases {
+            for bend in [1.0, 1.4] {
+                var yaw = 0.0, velocity = 0.0, t = 0.0, seed: UInt64 = 7
+                func random() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 40) / Double(1 << 24) }
+                var d = GimbalArrowDrive(bounds: bounds, speed: speed)
+                for round in 0..<4 {
+                    yaw = 0; velocity = 0
+                    var last = 0.0, before = 0.0, due = t
+                    var out: [Double] = [], speeds: [Double] = []
+                    d.press(.right, at: t, live: GimbalWaypoint(yawDeg: 0, pitchDeg: 0, zoom: 1))
+                    for i in 0..<175 {
+                        t += 0.04
+                        if t >= due { before = last; last = (yaw * 10).rounded() / 10; due = t + 0.05 + random() * 0.15 }
+                        if i == 125 { d.release(.right) }
+                        let guess = last + (last - before) * random()
+                        let x = d.tick(at: t, dt: 0.04, live: GimbalWaypoint(yawDeg: guess, pitchDeg: 0, zoom: 1)).x
+                        velocity += (pow(max(x - 0.01, 0), bend) * 140 - velocity) * 0.5
+                        yaw += velocity * 0.04
+                        if i > 60, i < 125 { out.append(x); speeds.append(velocity) }
+                    }
+                    XCTAssertEqual(out.min()!, out.max()!, accuracy: 0.0005, "\(speed) \(bend) \(round)")
+                    if round == 3 { XCTAssertEqual(speeds.last!, speed.rate, accuracy: speed.rate * 0.25, "\(speed) \(bend)") }
+                    XCTAssertTrue(d.isIdle, "\(speed) \(bend)")
+                }
+            }
+        }
+    }
+
     func testSlowsBeforeTheEndThenLetsGoAndComesBack() {
         for fresh in gimbals {
             var g = fresh

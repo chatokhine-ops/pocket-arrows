@@ -2,8 +2,10 @@ import Foundation
 
 /// Arrow-key gimbal control by speed, like the camera's own joystick. The output is a joystick
 /// throw per axis. Every move, a tap or a hold, follows one planned path: it gathers speed evenly,
-/// runs at the operator's rate and slows down evenly. The camera's reported pose corrects the
-/// throw gently on the way. No absolute angle is ever sent.
+/// runs at the operator's rate and slows down evenly. While an arrow is held the throw stays the
+/// same, like a thumb that does not move: reports are late and uneven, and chasing them made the
+/// speed swing. A hold only teaches the next one; a tap corrects itself near its goal. No absolute
+/// angle is ever sent.
 public struct GimbalArrowDrive: Equatable, Sendable {
     public enum Arrow: Hashable, Sendable, CaseIterable { case left, right, up, down }
 
@@ -35,10 +37,19 @@ public struct GimbalArrowDrive: Equatable, Sendable {
         public var fullRate = 120.0
         /// The throw the camera ignores.
         public var idleThrow = 0.0
+        /// `fullRate` as seen at each turn speed: the camera's joystick curve is not a line.
+        public var rates: [Int: Double]?
         public init() {}
+        func rate(at speed: Speed) -> Double { rates?[speed.rawValue] ?? fullRate }
+        mutating func learn(_ rate: Double, at speed: Speed) {
+            rates = (rates ?? [:]).merging([speed.rawValue: rate]) { _, new in new }
+            fullRate += (rate - fullRate) * 0.3
+            self = sane
+        }
         var sane: Motor {
             var m = self
             m.fullRate = m.fullRate.isFinite ? min(max(m.fullRate, 40), 300) : 120
+            m.rates = m.rates?.mapValues { $0.isFinite ? min(max($0, 20), 400) : 120 }
             m.idleThrow = m.idleThrow.isFinite ? min(max(m.idleThrow, 0), 0.08) : 0
             return m
         }
@@ -67,7 +78,11 @@ public struct GimbalArrowDrive: Equatable, Sendable {
         var output = 0.0
         var boost = 0.0
         var plannedAt: Double?
-        var steadySince: Double?
+        /// The camera answered this move.
+        var moved = false
+        /// Where the even part of a hold began.
+        var steady: Sample?
+        var steadyEnd: Sample?
         var samples: [Sample] = []
 
         mutating func press(_ sign: Double, at now: Double, live: Double, speed: Speed) {
@@ -81,18 +96,22 @@ public struct GimbalArrowDrive: Equatable, Sendable {
                 speedNow = 0
                 output = 0
                 samples = []
+                moved = false
             }
             self.sign = sign
-            boost = 0
+            if !moved { boost = 0 }
             mode = .step
             plannedAt = nil
-            steadySince = nil
+            steady = nil
+            steadyEnd = nil
             pressedAt = now
             down = true
         }
 
-        mutating func release() {
+        mutating func release(_ speed: Speed) {
             down = false
+            // Always room to slow down evenly.
+            if mode == .step { goal = max(goal, plan + speedNow * speedNow * speed.ramp / (2 * speed.rate)) }
             if mode == .hold { mode = .stopping } else if mode == .blocked { mode = .idle }
         }
 
@@ -110,7 +129,7 @@ public struct GimbalArrowDrive: Equatable, Sendable {
 
             // Plan: the speed changes evenly, and always in time to stop.
             var limit = speed.rate
-            if mode == .step { limit = min(limit, (2 * acceleration * max(goal - plan, 0)).squareRoot()) }
+            if mode == .step, !down { limit = min(limit, (2 * acceleration * max(goal - plan, 0)).squareRoot()) }
             if mode == .stopping { limit = 0 }
             // The way the axis really runs decides which end is near.
             let first = samples.first?.live ?? live
@@ -122,7 +141,7 @@ public struct GimbalArrowDrive: Equatable, Sendable {
             let change = acceleration * dt
             speedNow += min(max(limit - speedNow, -max(change, speedNow * dt / 0.15)), change)
             plan += speedNow * dt
-            if mode == .step, goal - plan < 0.02 || (speedNow < 0.05 && plan > 0) { plan = goal; speedNow = 0 }
+            if mode == .step, !down, goal - plan < 0.02 || (speedNow < 0.05 && plan > 0) { plan = goal; speedNow = 0 }
 
             samples.append(Sample(t: now, live: live, plan: plan))
             samples.removeAll { now - $0.t > 0.8 }
@@ -132,9 +151,9 @@ public struct GimbalArrowDrive: Equatable, Sendable {
             let traveled = abs(live - start)
             let lag = min(max(past - traveled, -speed.rate * 0.3 - 0.3), speed.rate * 0.3 + 0.3)
             var wanted = speedNow
-            if mode == .step || (mode == .hold && now - pressedAt > 0.6) { wanted += 1.5 * lag }
+            if mode == .step, !down { wanted += 1.5 * lag }
 
-            let finished = speedNow == 0 && (mode == .stopping || (mode == .step && plan >= goal))
+            let finished = speedNow == 0 && (mode == .stopping || (mode == .step && !down && plan >= goal))
             if finished {
                 let since = plannedAt ?? now
                 plannedAt = since
@@ -151,27 +170,35 @@ public struct GimbalArrowDrive: Equatable, Sendable {
             }
 
             // Ahead of the plan near the goal: ease off by what the motor still travels.
-            if mode == .step {
+            if mode == .step, !down {
                 wanted = min(wanted, 5 * max(0, goal - traveled - measured(0.2) * GimbalArrowDrive.latency))
             }
 
-            // No answer to a small throw: raise it slowly and remember what the camera ignores.
+            // No answer to a small throw: raise it slowly until the camera moves, then keep it for
+            // the whole move. Taking it back right away stalled the turn again.
             let rate = measured(0.2)
-            if wanted > 0, rate < 0.3, now - pressedAt > 0.3 { boost += 0.08 * dt }
-            if boost > 0, rate >= 0.3 {
-                motor.idleThrow = min(motor.idleThrow + boost * 0.6, 0.08)
-                boost = 0
+            if !moved, rate >= 0.3 {
+                moved = true
+                let kept = min(boost * 0.6, 0.08 - motor.idleThrow)
+                motor.idleThrow += kept
+                boost = down ? boost - kept : 0
             }
+            if !moved, wanted > 0, mode != .stopping, now - pressedAt > 0.3 { boost += 0.08 * dt }
 
             let target = wanted <= 0 ? 0
-                : min(wanted / motor.fullRate + (motor.idleThrow + boost) * min(1, wanted / 0.6), speed.maxThrow)
+                : min(wanted / motor.rate(at: speed) + (motor.idleThrow + boost) * min(1, wanted / 0.6), speed.maxThrow)
             // One last smoothing, so a correction never shows as a jolt.
-            let most = max(0.2, 2 * speed.rate / motor.fullRate / speed.ramp) * dt
+            let most = max(0.2, 2 * speed.rate / motor.rate(at: speed) / speed.ramp) * dt
             output += min(max((target - output) * min(1, dt / 0.09), -most), most)
             if target == 0, output < 0.003 { output = 0 }
 
-            learn(now: now, speed: speed, left: left, rate: measured(0.6))
-            if output >= min(0.09, speed.maxThrow), now - pressedAt > 1.2, measured(0.5) < 0.25 {
+            if mode == .hold, moved, speedNow >= speed.rate * 0.999, left > 5, let sample = samples.last {
+                if steady == nil { steady = sample }
+                steadyEnd = sample
+            }
+            let stuck = moved ? measured(0.7) < min(0.25, speed.rate * 0.1) && speedNow > 0.5
+                : output >= min(0.09, speed.maxThrow) && measured(0.5) < 0.25
+            if mode != .stopping, wanted > 0, now - pressedAt > 1.2, stuck {
                 output = 0
                 speedNow = 0
                 mode = down ? .blocked : .idle
@@ -179,20 +206,20 @@ public struct GimbalArrowDrive: Equatable, Sendable {
             if finished, output == 0, let since = plannedAt, now - since > 0.3, wanted == 0 {
                 // A tap that went too far or not far enough corrects the next one.
                 if mode == .step, goal > 0, now - pressedAt > 0.5 {
-                    motor.fullRate *= min(max((traveled / goal).squareRoot(), 0.8), 1.25)
-                    motor = motor.sane
+                    motor.learn(motor.rate(at: speed) * min(max((traveled / goal).squareRoot(), 0.8), 1.25), at: speed)
                 }
+                learnFromHold(speed)
                 mode = .idle
             }
         }
 
-        private mutating func learn(now: Double, speed: Speed, left: Double, rate: Double) {
-            guard mode == .hold, speedNow >= speed.rate * 0.99, left > 20 else { steadySince = nil; return }
-            let since = steadySince ?? now
-            steadySince = since
-            guard now - since > 0.8, rate > 0.5, output > motor.idleThrow + 0.004 else { return }
-            motor.fullRate += (rate / (output - motor.idleThrow) - motor.fullRate) * 0.03
-            motor = motor.sane
+        /// The mean speed of the even part of a hold tells the throw of the next hold.
+        private mutating func learnFromHold(_ speed: Speed) {
+            defer { steady = nil; steadyEnd = nil }
+            guard let steady, let steadyEnd, steadyEnd.t - steady.t > 1 else { return }
+            let real = abs(steadyEnd.live - steady.live) / (steadyEnd.t - steady.t)
+            let ratio = min(max(real / speed.rate, 0.5), 2)
+            motor.learn(motor.rate(at: speed) * (1 + (ratio - 1) * 0.9), at: speed)
         }
     }
 
@@ -233,10 +260,10 @@ public struct GimbalArrowDrive: Equatable, Sendable {
 
     public mutating func release(_ arrow: Arrow) {
         switch arrow {
-        case .right: if pan.sign > 0 { pan.release() }
-        case .left: if pan.sign < 0 { pan.release() }
-        case .up: if tilt.sign > 0 { tilt.release() }
-        case .down: if tilt.sign < 0 { tilt.release() }
+        case .right: if pan.sign > 0 { pan.release(speed) }
+        case .left: if pan.sign < 0 { pan.release(speed) }
+        case .up: if tilt.sign > 0 { tilt.release(speed) }
+        case .down: if tilt.sign < 0 { tilt.release(speed) }
         }
     }
 
