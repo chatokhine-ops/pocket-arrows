@@ -141,8 +141,11 @@
                 return .iso(iso, metered: status.meteredEv.map { Double($0.thirds) / 3 } ?? 0)
             }
             if host.facePriorityExposureEnabled {
-                refuse("Turn off face priority in the EV menu first.")
-                return nil
+                // The operator's hand wins over the automatic follow.
+                let current = status.evComp ?? .zero
+                host.facePriorityExposureEnabled = false
+                host.showControlNote("Face priority is off. The sun sets EV now.")
+                return .compensation(current)
             }
             return .compensation(status.evComp ?? .zero)
         }

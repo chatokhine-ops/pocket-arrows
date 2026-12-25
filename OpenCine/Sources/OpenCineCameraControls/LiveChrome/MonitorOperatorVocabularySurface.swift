@@ -316,7 +316,15 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
         }
         if host.assist.isVisible(.evMeter), !host.sessionRecovery.isRecovering {
             let height = LiveExposureSlider<Host, Host.Palette>.height(in: a.layout.viewport)
-            MovablePanel(name: "exposure", base: CGRect(x: a.layout.onFeed.minX + 6, y: a.layout.onFeed.midY - height / 2,
+            // Upright, the open tool palette grows up the left edge: the scale stands beside it.
+            let palette = a.layout.presentation.flatMap { layout in
+                layout.portrait
+                    ? MonitorAssistPaletteLayout.fieldMonitorFootprint(
+                        layout, toolCount: 18, safeTop: Double(a.layout.safeArea.top), expanded: true).cgRect
+                    : nil
+            }
+            let leading = max(a.layout.onFeed.minX + 6, palette.map { $0.maxX + 8 } ?? 0)
+            MovablePanel(name: "exposure", base: CGRect(x: leading, y: a.layout.onFeed.midY - height / 2,
                 width: LiveExposureSlider<Host, Host.Palette>.width, height: height), viewport: a.layout.viewport) { handle in
                 LiveExposureSlider<Host, Host.Palette>(host: host,
                     enabled: !a.locked && !host.coverOpen && a.interactive && !a.capturePresented, handle: handle)

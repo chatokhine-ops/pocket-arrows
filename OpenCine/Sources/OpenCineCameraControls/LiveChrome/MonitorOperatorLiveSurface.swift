@@ -607,7 +607,9 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
     }
     private var context: MonitorInteractionContext {
         .init(locked: locked, covered: covered, editing: editing != nil, clean: session.mode == .clean,
-            toolbarMounted: mounts(.toolBar), transientPanelPresented: transient,
+            // A camera value opens over the open tool palette and leaves it open; only a tool's own
+            // settings replace it.
+            toolbarMounted: mounts(.toolBar), transientPanelPresented: assist.configureTool != nil || referenceOptions,
             camera: identity.camera, orientationRevision: layout.portrait ? 1 : 0)
     }
     private var lockBinding: Binding<Bool> {
