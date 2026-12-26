@@ -103,6 +103,8 @@ public struct DjiAppleRecoveryPicture {
 /// One session's serialized repair lifetime. Retirement never sends a camera command.
 @MainActor
 public final class DjiApplePictureRecovery {
+    /// The session renewed out of sight, which Media, still open, does not forbid.
+    public static let backgroundReason = "background"
     public enum Result: Equatable { case restored, superseded, exhausted }
     public enum Event: Equatable {
         case admitted, released, restored, holdForWatchdog(cycles: Int)
@@ -401,7 +403,7 @@ public final class DjiApplePictureRecovery {
         }
         let current = context()
         guard liveViewEndpointCurrent(scope, binding: binding) else { return .superseded }
-        if current.browsingMedia && purpose != .mediaReturn && purpose != .capturedMediaReturnRecipe { return finishLiveView(.blocked(.mediaBrowsing), purpose: purpose, reason: reason, scope: scope, binding: binding) }
+        if current.browsingMedia && reason != Self.backgroundReason && purpose != .mediaReturn && purpose != .capturedMediaReturnRecipe { return finishLiveView(.blocked(.mediaBrowsing), purpose: purpose, reason: reason, scope: scope, binding: binding) }
         if case .mediaReturn = purpose {
             let closed = endpoint.isClosed
             guard liveViewEndpointCurrent(scope, binding: binding) else { return .superseded }

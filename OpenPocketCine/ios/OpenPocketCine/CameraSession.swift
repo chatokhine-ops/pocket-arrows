@@ -4094,14 +4094,14 @@ final class CameraSession {
     /// a new session to the picture). So the session is renewed here, out of sight, and the
     /// pictures since its keyframe are kept: the way back is a short replay, not a new session.
     func noteSceneEnteredBackground() {
-        guard backgroundPicture == nil, phase == .live, !isMultiviewBorrowed, !isBrowsingMedia,
+        guard backgroundPicture == nil, phase == .live, !isMultiviewBorrowed,
             decoder.pauseForBackground()
         else { return }
         ControlLiveLog.line("session: background keeps pictures, kept=\(decoder.keepsPicture ? 1 : 0)")
         backgroundPicture = Task { @MainActor [weak self] in
             var failures = 0
             while !Task.isCancelled, let self, self.decoder.pausedForBackground {
-                if !self.decoder.keepsPicture, failures < 5, self.phase == .live, !self.isBrowsingMedia,
+                if !self.decoder.keepsPicture, failures < 5, self.phase == .live, self.mediaAllowsRenewal,
                     !self.sessionRecovery.isRecovering, !self.pictureRecovery.isBusy,
                     self.datalink?.isRebuilding != true, self.cameraPathReady()
                 {
@@ -4110,7 +4110,7 @@ final class CameraSession {
                     let started = self.startFeedRecovery { [weak self] attempt in
                         guard let self, let driver = self.datalink else { return }
                         renewed = await attempt.renewEndpoint(.init(datalink: driver),
-                            reason: "background", timeout: .seconds(12)
+                            reason: DjiApplePictureRecovery.backgroundReason, timeout: .seconds(12)
                         ) { [weak self] in self?.decoder.keepsPicture == true }
                     }
                     while started, self.pictureRecovery.isBusy, !Task.isCancelled {
@@ -4122,6 +4122,13 @@ final class CameraSession {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
         }
+    }
+
+    /// Left from Media, for Photos say, the picture behind it is lost just the same. A list being
+    /// read, a file being copied, or the camera's own gallery is not disturbed.
+    private var mediaAllowsRenewal: Bool {
+        guard isBrowsingMedia, let library = mediaLibraryOwner else { return !isBrowsingMedia }
+        return !status.inPlayback && !library.fetching && !library.acquiringSource && library.transferring.isEmpty
     }
 
     func noteSceneBecameActive() {

@@ -85,5 +85,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 8. Joining the camera's Wi-Fi without Settings (1.5.4): a shortcut named like the network with "Join Wi-Fi" of the free app Actions, started by Mimono through `shortcuts://x-callback-url`, back through `mimono://`. iOS asks "Join?" each time. Apple's own way needs the paid account. To be proved on his phone.
    26 Dec 2026, 1.5.4 on his phone: the shortcut works, "Actions wants to join" appears, Join connects.
 9. No tap on Connect either (1.5.5): the camera used last connects by itself on opening Mimono, once per opening.
+10. After Save to Photos and a visit to Photos the link showed Reconnecting, "Waiting for a new live picture" (1.5.4). In the code: leaving the app from Media kept no picture and renewed nothing. 1.5.5: it does, unless a list is read or a file copied. His case not proved by a log yet.
+Export to Photos works: confirmed 26 Dec 2026.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
 Photo confirmed ("Photo taken").
