@@ -25,3 +25,8 @@ After 1.4.0 is checked on the camera.
 
 Layout for the iPhone held upright: drawn on 2026-12-26, waiting for remarks.
 The other camera's window sits under the picture, never on it: camera 2 at the right, camera 1 at the left.
+
+Power off from the phone (wanted 2026-12-26, waits for the command):
+- Holding the record key keeps opening the shooting modes; after 5 s in all it asks "Turn the camera off?".
+- Never while recording. No power command for the Pocket 3 is known; capture it from Mimo if Mimo has
+  such a key. Never guess one.
