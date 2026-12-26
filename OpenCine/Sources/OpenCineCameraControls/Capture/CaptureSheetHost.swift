@@ -192,8 +192,11 @@
         var recordingCodecColor: CaptureCodecColorChoices { get }
         /// Sends the codec choice `id` (a `recordingCodecColor.codecs` identity).
         func commitRecordingCodec(_ id: String)
+        /// The camera's own sounds, where the app can look for that setting.
+        var cameraSounds: CameraSoundControl? { get }
     }
     public extension CaptureSheetHost {
+        var cameraSounds: CameraSoundControl? { nil }
         func nativeCapturePanel(_ sheet: CaptureSheet, enabled: Bool) -> NativeCapturePanel? { nil }
         var nativeMeteringSource: CaptureNativeMeteringSource? { nil }
         func commitNativeCaptureQuick(_ sheet: CaptureSheet, selection: String) {}

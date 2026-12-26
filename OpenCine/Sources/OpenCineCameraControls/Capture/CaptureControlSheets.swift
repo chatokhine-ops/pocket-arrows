@@ -565,6 +565,7 @@
                     hapticTick()
                     host.commit(.shootingMode(mode), from: .sheet(commonField))
                 }
+                if let sounds = host.cameraSounds { CameraSoundRow(sounds: sounds, enabled: free) }
                 if status.isRecording {
                     Text(verbatim: "Stop recording to change these.")
                         .font(MonitorTheme.font(11)).foregroundStyle(MonitorTheme.muted)

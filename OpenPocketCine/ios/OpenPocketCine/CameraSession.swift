@@ -2902,6 +2902,18 @@ final class CameraSession {
         var lastHit: Date
     }
 
+    @ObservationIgnored private(set) lazy var cameraSounds = CameraSoundControl(
+        read: { [weak self] id in
+            guard let self, let datalink = self.datalink, !self.status.isRecording, !self.isBrowsingMedia
+            else { return false }
+            return datalink.sendUntracked(Commands.paramRead(id)) != 0
+        },
+        write: { [weak self] setting, on in
+            guard let self, !self.status.isRecording else { return }
+            self.fireCamera(Commands.paramWrite(setting, on: on), name: on ? "Sounds on" : "Sounds off")
+        },
+        log: { ControlLiveLog.line($0) })
+
     /// One fire-and-forget SET. Latest-wins pending while the same opcode is in flight.
     private func fireCamera(
         _ frame: Duml.Frame, name: String, expect: DjiAppleControlExpectation? = nil,
@@ -4661,6 +4673,9 @@ final class CameraSession {
             subjectTracking.receiveLivePush(frame.payload)
         }
         if frame.cmdSet == 0x04 { gimbal.noteCalibration(frame) }
+        if frame.cmdSet == 0x02, frame.cmdId == 0x8E, let read = CameraParam.parseBlobReply(frame.payload) {
+            cameraSounds.note(id: read.pid, value: read.value)
+        }
         _ = CameraStatusDecoder.apply(
             frame, to: &cameraReportedCapture, model: connectedCamera?.model)
         controlSeam?.sessionDidChange()

@@ -268,6 +268,16 @@ public enum Commands {
         return camera(0x8E, [0x00, 0x01, UInt8(pid & 0xFF), UInt8(pid >> 8)], seq: seq)
     }
 
+    /// The same GET for a setting without a name here. It only reads.
+    public static func paramRead(_ id: UInt16, seq: UInt16 = 0) -> Duml.Frame {
+        camera(0x8E, [0x00, 0x01, UInt8(id & 0xFF), UInt8(id >> 8)], seq: seq)
+    }
+
+    /// One-byte SET for a setting found by `CameraSoundSetting`, with a value the camera reported.
+    public static func paramWrite(_ setting: CameraSoundSetting, on: Bool, seq: UInt16 = 0) -> Duml.Frame {
+        camera(0x8E, [0x01, 0x01, UInt8(setting.id & 0xFF), UInt8(setting.id >> 8), 0x01, on ? setting.on : setting.off], seq: seq)
+    }
+
     /// `0x02/0x8E` SET = `01 01 <pid:u16-LE> <len:u8> <value…>`.
     public static func paramSet(_ param: CameraParam, value: [UInt8], seq: UInt16 = 0) -> Duml.Frame
     {
