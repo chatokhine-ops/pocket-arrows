@@ -4,7 +4,6 @@ import CoreGraphics
 import Foundation
 import MonitorUI
 import Observation
-import OpenCineApple
 import OpenCineAppKit
 import OpenCineCameraControls
 import enum OpenCineCore.HostDevice
@@ -14,6 +13,7 @@ import enum OpenCineCore.StationCopy
 #else
     import class OpenCineApple.CameraHotspotSystem
 #endif
+import struct OpenCineApple.PictureTint
 import struct OpenCineApple.SharedNetworkStore
 import class OpenCineCore.LocalVPNNotice
 import struct OpenCineCore.SavedCamera
