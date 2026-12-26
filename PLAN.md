@@ -60,5 +60,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
    Lock for this build: it goes on blocking everything as the operator leaned to, apart from DISP and the sun after a long press.
 14. PHOTO: with MODE on Photo the key takes no picture (reported by the operator). The code sends `0x02/0x01` `01` as intended for the Pocket 3; a log of one attempt is needed.
    Power off: on 26 Dec 2026 the operator agreed to a trial of the hibernate command `53/10` `01 00 00 00` on the terms above.
+   The message was "camera rejected that value" (EE, bad parameter), not "wrong state" (D9): see from the log whether the mode SET (`E1 05`) or the shutter is refused.
+15. REC feels slow: about 1 s to start, 1 to 3 s to stop. The command leaves when the finger lifts; the lamp changes only when the camera confirms. Show the press at once (lamp reacts and blinks until confirmed, never claims a recording that is not there), measure command to confirmation in the log, and remove what the app itself adds.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
