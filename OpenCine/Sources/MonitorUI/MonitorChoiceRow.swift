@@ -32,9 +32,10 @@
 
         public var body: some View {
             HStack(alignment: .top, spacing: 5) {
-                Text(verbatim: name).font(MonitorTheme.font(10, weight: .bold))
+                // One size for every row: the column holds the longest name, DIRECTION, unshrunk.
+                Text(verbatim: name).font(MonitorTheme.font(9, weight: .bold))
                     .foregroundStyle(MonitorTheme.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.7).frame(width: 48, height: 36, alignment: .leading)
+                    .lineLimit(1).fixedSize().frame(width: 58, height: 36, alignment: .leading)
                 LazyVGrid(columns: columns, spacing: 5) {
                     ForEach(options, id: \.self) { option in key(option) }
                 }
