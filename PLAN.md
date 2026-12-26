@@ -51,5 +51,6 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 9. AUDIO: DIRECTION is not lit either, though the Pocket 3 has the function. Same source as WIND (7): either the answer to `0x02/0xA0` never arrives or its byte @2 is unknown. Log the answer first. Also, choosing a direction switches wind reduction on.
 10. REC: a long press opens the same menu as the 4K 25P key. Take it off the REC key; the menu stays on the 4K 25P key (check first that MODE is reachable there). The long press stays free for the power-off question (5 s), once a command is found.
    For 7 and 9: after a tap WIND and DIRECTION do light up, so the exchange works; only the value the camera starts with is not understood.
+   Power off, looked up again on 26 Dec 2026: the public Pocket 3 protocol notes (Kaze for DJI, Osmosis, lib-osmo-ble) list no power-off or sleep command. DJI's own `00/1A` sleep belongs to the Action cameras' R SDK, and the djibt study found the Pocket line outside it: do not send it. Agreed gesture: hold REC 5 s, then ask, never while recording. A sleeping camera, unlike one switched off, can be woken over Bluetooth (`00/2B`, `53/10`): check that the app does so.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
