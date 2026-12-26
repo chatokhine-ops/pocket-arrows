@@ -56,5 +56,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 11. LOCK. It now blocks everything, arrows, zoom and positions included, and the sun looks live but does not react. Agreed: DISP stays usable under the lock; the sun moves under the lock only after a long press, and looks dimmed until then. Proposed: arrows, zoom, positions and REC stay usable too, only the settings are locked.
    Lock, still open: the operator has one camera on a fixed framing and one he zooms and turns. Offered: a full lock for the fixed one, a settings-only lock for the other. He has not decided.
 12. The card display at the top left starts with the remaining recording TIME at every launch, not with the gigabytes. A tap still changes it for the session.
+13. 4K 25P, NORMAL and VIDEO all open the same card. Only 4K 25P opens it, with everything in it (size, fps, colour, mode). NORMAL and VIDEO become plain small captions, not keys: on their side, one above the other to the right of 4K 25P, no taller than it; upright, both small under 4K 25P. They still show the colour and mode in force (Timelapse and so on).
+   Lock for this build: it goes on blocking everything as the operator leaned to, apart from DISP and the sun after a long press.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
