@@ -30,7 +30,8 @@ struct SettingsRootView: View {
             library: model.session.mediaLibrary, operatorSession: model.operatorSession,
             configuration: configuration.withCameraPresets(model.cameraPresets)
                 .withVoiceControl(MonitorVoiceControl.supported ? model.voiceControl.preferences : nil)
-                .withLiveStream(model.liveStream))
+                .withLiveStream(model.liveStream)
+                .withCameraSounds(model.isLive ? model.session.cameraSounds : nil))
         .allowsHitTesting(!model.assist.teleprompterSettingsPresented)
         .accessibilityHidden(model.assist.teleprompterSettingsPresented)
         .overlay {

@@ -86,7 +86,6 @@ extension AppModel: LiveChromeHost {
     var multiviewBorrowed: Bool { session.isMultiviewBorrowed }
     func openSettings() { shell.open(.settings) }
     func openMedia() { shell.open(.media) }
-    var cameraSounds: CameraSoundControl? { session.cameraSounds }
     func resetFocusPoint() { session.resetFocusPoint() }
     func unlockAutoExposure() { session.unlockAutoExposure() }
 

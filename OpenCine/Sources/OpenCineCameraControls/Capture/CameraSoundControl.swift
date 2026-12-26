@@ -126,7 +126,7 @@
         }
     }
 
-    /// SOUND on the VIDEO card: On and Off, or the short search for the setting.
+    /// SOUND in the app's settings: On and Off, or the short search for the setting.
     struct CameraSoundRow: View {
         let sounds: CameraSoundControl
         let enabled: Bool

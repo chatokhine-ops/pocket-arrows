@@ -552,6 +552,8 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
     /// The connected camera's exposure and white balance presets, first on the Controls tab.
     private(set) var cameraPresets: CameraSettingsPresetsModel?
     private(set) var voiceControl: MonitorVoicePreferences?
+    /// The camera's own sounds, before the safety card on the Controls tab.
+    private(set) var cameraSounds: CameraSoundControl?
     /// Live streaming, last on the Sharing tab.
     private(set) var liveStream: LiveStreamCoordinator?
     /// Show RAW video, after the cache on the Storage tab.
@@ -571,6 +573,13 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
     public func withCameraPresets(_ presets: CameraSettingsPresetsModel?) -> Self {
         var copy = self
         copy.cameraPresets = presets
+        return copy
+    }
+
+    /// This configuration with the Controls tab's camera sounds card (`nil` leaves it out).
+    public func withCameraSounds(_ sounds: CameraSoundControl?) -> Self {
+        var copy = self
+        copy.cameraSounds = sounds
         return copy
     }
 
