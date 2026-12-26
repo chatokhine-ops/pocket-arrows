@@ -486,11 +486,14 @@
                         hapticTick()
                         host.commit(.whiteBalanceCustom(kelvin: $0, tint: currentTint), from: .sheet(commonField))
                     }
-                    MonitorChoiceRow("TINT", Set([-40, -20, 0, 20, 40, currentTint]).sorted(),
-                        selected: currentTint, enabled: canApplyDrum, perLine: 6, title: { $0 > 0 ? "+\($0)" : "\($0)" }
-                    ) {
-                        hapticTick()
-                        host.commit(.whiteBalanceCustom(kelvin: currentKelvin, tint: $0), from: .sheet(commonField))
+                    // A Pocket 3 keeps its own tint: it takes the value and returns to the old one.
+                    if host.connectedBody?.name != "Osmo Pocket 3" {
+                        MonitorChoiceRow("TINT", Set([-40, -20, 0, 20, 40, currentTint]).sorted(),
+                            selected: currentTint, enabled: canApplyDrum, perLine: 6, title: { $0 > 0 ? "+\($0)" : "\($0)" }
+                        ) {
+                            hapticTick()
+                            host.commit(.whiteBalanceCustom(kelvin: currentKelvin, tint: $0), from: .sheet(commonField))
+                        }
                     }
                 }
             }

@@ -76,5 +76,6 @@ Still to check: the GIMBAL card, video export, the Hotspot set-up.
 Confirmed on the camera: the picture is back at once after another app; the record key answers at once, the time runs large and even.
 
 1. On its side: REC and the running time in the top middle of the screen, the figures as large as the time left on the card (16 pt). Written, not built yet.
-2. AWB Lock, second light (Auto reads "2900 K"): the locked picture still differs from Auto, but the operator finds it truer; Auto looks slightly pink. The match in 1.5.2 compares only blue against red, so a green to magenta cast of Auto is neither seen nor carried over. Read the `wb: lock` lines of the next log before changing anything; asked whether the lock keeps this truer color.
+2. White balance in a second light (Auto 2900 K, tint -2). The operator: AWB Lock gives the true color, keep it as it is; AUTO is the wrong one, it looks slightly pink. Find out whether Auto is as pink when it is chosen on the camera itself: if not, our Auto SET (`00 00 00 <tint>`) does it.
+3. TINT does nothing on the Pocket 3: any choice, +40 too, returns to -2 and the picture does not change. The row is taken away for the Pocket 3 (written, not built yet).
 Photo confirmed ("Photo taken").
