@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import MonitorUI
 import Observation
+import OpenCineApple
 import OpenCineAppKit
 import OpenCineCameraControls
 import enum OpenCineCore.HostDevice
