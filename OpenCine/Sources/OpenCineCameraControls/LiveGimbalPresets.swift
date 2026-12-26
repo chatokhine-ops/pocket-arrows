@@ -144,6 +144,25 @@
             return true
         }
 
+        /// Runs one axis nearly to its end of travel: gently off, gently to rest 5 degrees short,
+        /// so the gimbal never meets the stop. Any arrow takes over at once.
+        func goToEdge(_ arrow: GimbalArrowDrive.Arrow, host: Host) -> Bool {
+            guard let live = host.overlayGimbalWaypoint else { return false }
+            let senses = UserDefaults.standard.array(forKey: sensesKey) as? [Double] ?? []
+            let mirrored = GimbalStick.liveInvertPan(
+                poseInvert: host.gimbalPoseInvertPan, assistMirror: host.assistMirrorsHorizontally)
+            let pan = (senses.count == 2 && senses[0] < 0) != mirrored
+            let tilt = senses.count == 2 && senses[1] < 0
+            var yaw = live.yawDeg, pitch = live.pitchDeg
+            switch arrow {
+            case .right: yaw = pan ? bounds.pan.lowerBound + 5 : bounds.pan.upperBound - 5
+            case .left: yaw = pan ? bounds.pan.upperBound - 5 : bounds.pan.lowerBound + 5
+            case .up: pitch = tilt ? bounds.tilt.lowerBound + 5 : bounds.tilt.upperBound - 5
+            case .down: pitch = tilt ? bounds.tilt.upperBound - 5 : bounds.tilt.lowerBound + 5
+            }
+            return go(to: GimbalPreset(name: "", yaw: yaw, pitch: pitch, zoom: host.zoomGlideStart), seconds: 0, host: host)
+        }
+
         /// Ends the move where the camera is now.
         func stop() { finish(arrived: false) }
 

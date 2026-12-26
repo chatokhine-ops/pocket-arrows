@@ -156,6 +156,13 @@
         }
     }
 
+    /// The last short tap on an arrow, to tell a double tap.
+    @MainActor private final class ArrowTap {
+        var arrow: GimbalArrowDrive.Arrow?
+        var pressedAt = 0.0
+        var endedAt = -10.0
+    }
+
     /// Four arrows in place of the on-screen joystick: tap for one step, hold to turn.
     struct LiveGimbalArrows<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
         let host: Host
@@ -164,6 +171,8 @@
         let handle: AnyGesture<Void>
         @AppStorage("GimbalArrows.turnSpeed") private var turnSpeed = 1
         @State private var control = GimbalArrowController()
+        @State private var edge = GimbalPresetController<Host>()
+        @State private var tap = ArrowTap()
         @Environment(\.scenePhase) private var scenePhase
 
         private var speed: GimbalArrowDrive.Speed { .init(rawValue: turnSpeed) ?? .one }
@@ -185,15 +194,27 @@
             }
             .frame(width: side, height: side)
             .allowsHitTesting(enabled)
-            .onChange(of: enabled) { _, on in if !on { control.stop() } }
-            .onChange(of: scenePhase) { _, phase in if phase != .active { control.stop() } }
-            .onDisappear { control.stop() }
+            .onChange(of: enabled) { _, on in if !on { control.stop(); edge.stop() } }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { control.stop(); edge.stop() } }
+            .onDisappear { control.stop(); edge.stop() }
         }
 
         private func key(_ arrow: GimbalArrowDrive.Arrow, _ symbol: String, _ title: String) -> some View {
             HoldKey(title: title) { down in
-                guard down else { return control.release(arrow) }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard down else {
+                    tap.endedAt = now - tap.pressedAt < 0.2 ? now : -10
+                    tap.arrow = arrow
+                    return control.release(arrow)
+                }
                 guard enabled else { return }
+                // Double tap: all the way to this side. Not while recording, where two quick taps
+                // stay two small steps.
+                if tap.arrow == arrow, now - tap.endedAt < 0.25, !host.cameraStatus.isRecording {
+                    tap.pressedAt = -10
+                    if edge.goToEdge(arrow, host: host) { return }
+                }
+                tap.pressedAt = now
                 if control.press(arrow, speed: speed, host: host) { return }
                 host.showControlNote("Waiting for the gimbal position. Try again in a moment.")
             } label: { down in
