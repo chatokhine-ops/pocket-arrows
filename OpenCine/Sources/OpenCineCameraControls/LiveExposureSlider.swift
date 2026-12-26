@@ -6,8 +6,10 @@
     import SwiftUI
 
     /// The exposure scale with a sun the finger moves: up is brighter, down is darker. In Auto it
-    /// sets the exposure compensation, the same value as the EV wheel; in Manual it steps the ISO
-    /// and the shutter stays. The number on top is the handle that moves the whole scale.
+    /// sets the exposure compensation, the same value as the EV wheel. In Manual the scale is the
+    /// ISO and the sun moves only under the finger; the shutter stays. The small arrow beside the
+    /// scale is the camera's meter: the ISO at which the picture would be neither light nor dark.
+    /// The number on top is the handle that moves the whole scale.
     struct LiveExposureSlider<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
         static var width: CGFloat { 60 }
         /// Long enough for a thumb; in landscape as long as the screen lets it.
@@ -17,7 +19,7 @@
 
         private enum Start: Equatable {
             case compensation(EvComp)
-            case iso(IsoIndex, metered: Double)
+            case iso(IsoIndex, neutral: Double?)
         }
 
         let host: Host
@@ -36,10 +38,40 @@
         private var status: CameraStatus { host.cameraStatus }
         private var manual: Bool { status.expoMode == .manual }
 
-        /// Stops the camera has: in Auto the chosen compensation, else what the camera meters.
+        /// Auto: the chosen compensation, else what the camera meters.
         private var stops: Double? {
-            if !manual, let value = status.evComp { return Double(value.thirds) / 3 }
-            return status.meteredEv.map { Double($0.thirds) / 3 }
+            if let value = status.evComp { return Double(value.thirds) / 3 }
+            return metered
+        }
+        private var metered: Double? { status.meteredEv.map { Double($0.thirds) / 3 } }
+
+        /// Manual: where the ISO in force stands among the ISO steps, each one stop from the next.
+        private var isoStep: Int? {
+            let steps = isoSteps
+            let set = status.isoIndex.flatMap { $0 == .auto ? nil : $0 }
+                ?? IsoIndex.nearest(to: status.iso > 0 ? status.iso : 400, available: steps)
+            return set.flatMap { steps.firstIndex(of: $0) }
+        }
+
+        /// The step at which the camera's meter would read 0. It stays while the finger moves the
+        /// sun: the meter follows a new ISO only a moment later.
+        private var neutralStep: Double? {
+            if case .iso(_, let neutral)? = start { return neutral }
+            guard let isoStep, let metered else { return nil }
+            return Double(isoStep) - metered
+        }
+
+        private var span: Double { manual ? Double(max(1, isoSteps.count - 1)) : 6 }
+        /// The sun's place on the scale, from 0 at the bottom.
+        private var place: Double? {
+            if manual { return chosen ?? isoStep.map(Double.init) }
+            return (chosen ?? stops).map { $0 + 3 }
+        }
+        private var figure: String {
+            guard manual else { return (sent ?? stops).map(ExposureCompensation.label(stops:)) ?? "\u{2014}" }
+            let steps = isoSteps
+            guard let step = sent.map({ Int($0) }) ?? isoStep, steps.indices.contains(step) else { return "\u{2014}" }
+            return steps[step].label
         }
 
         private var isoSteps: [IsoIndex] {
@@ -50,9 +82,9 @@
         var body: some View {
             VStack(spacing: 2) {
                 VStack(spacing: 0) {
-                    Text(verbatim: (sent ?? stops).map(ExposureCompensation.label(stops:)) ?? "\u{2014}")
-                        .font(.system(size: 16, weight: .bold)).monospacedDigit()
-                    Text(verbatim: manual ? "ISO \(status.isoIndex?.label ?? "")" : "EV")
+                    Text(verbatim: figure)
+                        .font(.system(size: 16, weight: .bold)).monospacedDigit().lineLimit(1)
+                    Text(verbatim: manual ? "ISO" : "EV")
                         .font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .foregroundStyle(Palette.text)
@@ -63,7 +95,18 @@
                         .contentShape(Rectangle())
                         .gesture(locked ? guarded(proxy.size.height) : free(proxy.size.height))
                 }
-                if !manual {
+                if manual {
+                    HStack(spacing: 3) {
+                        MeterArrow().fill(Palette.text).frame(width: 6, height: 9)
+                        Text(verbatim: metered.map(ExposureCompensation.label(stops:)) ?? "\u{2014}")
+                            .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                            .foregroundStyle(Palette.text)
+                    }
+                    .frame(width: Self.width, height: 24).allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: "Light meter"))
+                    .accessibilityValue(Text(verbatim: metered.map(ExposureCompensation.label(stops:)) ?? "Unknown"))
+                } else {
                     Button { host.facePriorityExposureEnabled.toggle() } label: {
                         VStack(spacing: 0) {
                             Image(systemName: "face.smiling").font(.system(size: 17, weight: .bold))
@@ -97,7 +140,7 @@
             .sensoryFeedback(.selection, trigger: sent)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: "Exposure"))
-            .accessibilityValue(Text(verbatim: stops.map(ExposureCompensation.label(stops:)) ?? "Unknown"))
+            .accessibilityValue(Text(verbatim: figure))
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment: move(by: 1, length: 6)
@@ -142,24 +185,37 @@
         private func track(_ size: CGSize) -> some View {
             let length = Self.travel(size.height)
             let x = size.width / 2
-            func y(_ stops: Double) -> CGFloat { 26 + length * CGFloat(3 - min(3, max(-3, stops))) / 6 }
+            let steps = isoSteps
+            let marks = manual ? steps.count : 7
+            func y(_ place: Double) -> CGFloat { 26 + length * CGFloat(1 - min(span, max(0, place)) / span) }
+            func end(_ text: String, _ at: CGFloat) -> some View {
+                Text(verbatim: text).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(Palette.text).position(x: x, y: at)
+            }
             return ZStack {
                 Capsule().fill(Palette.text.opacity(0.55)).frame(width: 3, height: length)
                     .position(x: x, y: 26 + length / 2)
-                ForEach([-3, -2, -1, 0, 1, 2, 3], id: \.self) { mark in
-                    Rectangle().fill(Palette.text.opacity(mark == 0 ? 1 : 0.55))
-                        .frame(width: mark == 0 ? 20 : 10, height: 2)
+                ForEach(0..<marks, id: \.self) { mark in
+                    let zero = !manual && mark == 3
+                    Rectangle().fill(Palette.text.opacity(zero ? 1 : 0.55))
+                        .frame(width: zero ? 20 : 10, height: 2)
                         .position(x: x, y: y(Double(mark)))
                 }
-                Text(verbatim: "+3").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.text)
-                    .position(x: x, y: 9)
-                Text(verbatim: "\u{2212}3").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.text)
-                    .position(x: x, y: size.height - 9)
-                if let stops = chosen ?? stops {
+                end(manual ? steps.last?.label ?? "" : "+3", 9)
+                end(manual ? steps.first?.label ?? "" : "\u{2212}3", size.height - 9)
+                if manual, let neutral = neutralStep {
+                    // At an end of the scale it is dim: the light asks for more than the ISO has.
+                    MeterArrow().fill(Palette.text)
+                        .frame(width: 8, height: 12)
+                        .opacity(neutral < 0 || neutral > span ? 0.45 : 1)
+                        .position(x: 8, y: y(neutral))
+                        .animation(.easeOut(duration: 0.25), value: neutral)
+                }
+                if let place {
                     Image(systemName: "sun.max.fill").font(.system(size: 24, weight: .bold))
                         .foregroundStyle(start == nil ? Color.yellow : Palette.accent)
                         .padding(3).background(Color.black.opacity(0.75), in: Circle())
-                        .position(x: x, y: y(stops))
+                        .position(x: x, y: y(place))
                 }
             }
         }
@@ -181,7 +237,7 @@
                     refuse("The camera offers no ISO now.")
                     return nil
                 }
-                return .iso(iso, metered: status.meteredEv.map { Double($0.thirds) / 3 } ?? 0)
+                return .iso(iso, neutral: neutralStep)
             }
             if host.facePriorityExposureEnabled {
                 // The operator's hand wins over the automatic follow.
@@ -193,12 +249,12 @@
             return .compensation(status.evComp ?? .zero)
         }
 
-        /// `distance` points up from where the finger went down; the scale is 6 stops long.
+        /// `distance` points up from where the finger went down; the sun stays under the finger.
         private func move(by distance: CGFloat, length: CGFloat) {
             guard enabled, !refused else { return }
             if start == nil { start = begin() }
             guard let start else { return }
-            let delta = Double(distance / length) * 6
+            let delta = Double(distance / length) * span
             switch start {
             case .compensation(let from):
                 let origin = Double(from.thirds) / 3
@@ -208,15 +264,28 @@
                 guard value != (sent ?? origin) else { return }
                 sent = value
                 host.commit(.ev(next), from: .sheet(nil))
-            case .iso(let from, let metered):
+            case .iso(let from, _):
                 let steps = isoSteps
                 guard let origin = steps.firstIndex(of: from) else { return }
-                let index = min(steps.count - 1, max(0, origin + Int(delta.rounded())))
-                chosen = metered + min(Double(steps.count - 1 - origin), max(-Double(origin), delta))
-                let value = metered + Double(index - origin)
-                guard value != (sent ?? metered) else { return }
-                sent = value
+                let last = Double(steps.count - 1)
+                let target = min(last, max(0, Double(origin) + delta))
+                chosen = target
+                let index = Int(target.rounded())
+                guard Double(index) != (sent ?? Double(origin)) else { return }
+                sent = Double(index)
                 host.commit(.iso(steps[index]), from: .sheet(nil))
+            }
+        }
+    }
+
+    /// The meter's pointer: it points at the scale.
+    private struct MeterArrow: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path { path in
+                path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+                path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+                path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+                path.closeSubpath()
             }
         }
     }

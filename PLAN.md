@@ -88,7 +88,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 10. After Save to Photos and a visit to Photos the link showed Reconnecting, "Waiting for a new live picture" (1.5.4). In the code: leaving the app from Media kept no picture and renewed nothing. 1.5.5: it does, unless a list is read or a file copied. His case not proved by a log yet.
 11. Upright, the time left on the card did not fit beside the Wi-Fi signal pill (icon and bars; he took it for Wi-Fi and Bluetooth). 1.5.5, as he asked: one sign, four rising white steps, the missing ones dim.
 12. EXPOSURE card: with Angle chosen no angle was lit, and "Speed 1/50" beside SHUTTER 1/50 only confused. Written, not built (after 1.5.5): the SHOW row and the angle are gone, SHUTTER 1/N stays.
-13. Open question to him: in Manual the sun moves by itself with the light (it shows the camera's meter). Keep it, or let it stand still and leave the meter to the number?
+13. The sun in Manual: he agreed. Written, not built (after 1.5.5): the scale is the ISO, the sun moves only under his finger, a small arrow beside the scale is the camera's meter (the ISO at which it would read 0), its number under the scale. He wants it ergonomic and well designed: look at it on the phone with him.
 From now on collect changes and build when he says so.
 Export to Photos works: confirmed 26 Dec 2026.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
