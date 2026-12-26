@@ -142,6 +142,10 @@
                     bottomTrailingRadius: bottomCornerRadius, topTrailingRadius: topCornerRadius),
                 density: .expanded
             )
+            // The panel keeps every touch on it. A tap on its title fell through to the screen
+            // behind, which closed the panel or opened the setting hidden under that spot.
+            .contentShape(Rectangle())
+            .onTapGesture {}
             .scaleEffect(
                 x: 1, y: revealed || reduceMotion ? 1 : 0.22,
                 anchor: edge == .top ? .top : .bottom
