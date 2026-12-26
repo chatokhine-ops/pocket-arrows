@@ -68,6 +68,23 @@
                                     refused = false
                                 })
                 }
+                if !manual {
+                    Button { host.facePriorityExposureEnabled.toggle() } label: {
+                        VStack(spacing: 0) {
+                            Image(systemName: "face.smiling").font(.system(size: 17, weight: .bold))
+                            Text(verbatim: "FACE").font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundStyle(host.facePriorityExposureEnabled ? Palette.onAccent : Palette.text)
+                        .frame(width: Self.width - 10, height: 36)
+                        .background(
+                            host.facePriorityExposureEnabled
+                                ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Color.white.opacity(0.14)),
+                            in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain).padding(.bottom, 5)
+                    .accessibilityLabel(Text(verbatim: "Face priority"))
+                    .accessibilityAddTraits(host.facePriorityExposureEnabled ? .isSelected : [])
+                }
             }
             .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
             .allowsHitTesting(enabled)
@@ -80,7 +97,7 @@
                 }
             }
             .sensoryFeedback(.selection, trigger: sent)
-            .accessibilityElement(children: .ignore)
+            .accessibilityElement(children: .contain)
             .accessibilityLabel(Text(verbatim: "Exposure"))
             .accessibilityValue(Text(verbatim: stops.map(ExposureCompensation.label(stops:)) ?? "Unknown"))
             .accessibilityAdjustableAction { direction in

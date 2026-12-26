@@ -74,6 +74,36 @@ struct DJIAppleZoomGestureTests {
         p.gesture.endPinch()
         #expect(p.gesture.snapshot.preview == nil && p.gesture.snapshot.stop == 3)
     }
+    @Test func heldKeyStartsWhereTheAppLeftTheZoomThoughTheCameraStillReportsWide() {
+        let p = Peer()
+        p.gesture.observe(p.status)
+        for step in 1...20 {
+            p.gesture.glide(to: 1 + Double(step) * 0.05)
+            p.time += 0.054
+        }
+        p.gesture.endPinch()
+        // The report stays at 1x for good; the pin and the lag are long over.
+        p.time += 30
+        p.gesture.observe(p.status)
+        #expect(abs(p.gesture.glideStart - 2) < 0.001)
+        let sent = p.requests.count
+        p.gesture.glide(to: 1.95)
+        #expect(p.requests.count == sent + 1 && p.gesture.snapshot.preview == 1.95)
+    }
+    @Test func zoomByHandOnTheCameraMovesTheStart() {
+        let p = Peer()
+        p.gesture.observe(p.status)
+        p.gesture.glide(to: 1.5)
+        p.gesture.endPinch()
+        p.time += 0.5
+        p.status.zoomLens = CamFov.lensPosition(for: 1.4)
+        p.gesture.observe(p.status)
+        #expect(p.gesture.glideStart == 1.5)
+        p.time += 10
+        p.status.zoomLens = CamFov.lensPosition(for: 2.5)
+        p.gesture.observe(p.status)
+        #expect(abs(p.gesture.glideStart - 2.5) < 0.01)
+    }
     @Test func chipProjectionExpiresAtExactTwoSecondsEvenWhenTelemetryBytesRepeat() {
         let p = Peer()
         p.gesture.chip(3)

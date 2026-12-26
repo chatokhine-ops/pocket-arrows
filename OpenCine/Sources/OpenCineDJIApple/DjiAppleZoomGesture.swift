@@ -85,6 +85,20 @@ public final class DjiAppleZoomGesture {
             preview: color.snapshot.hopPending ? nil : snapshot.preview, fallback: fallback,
             optimistic: color.snapshot.hopPending ? nil : snapshot.optimistic)
     }
+    /// Where a held zoom key starts: the factor this app set last. The camera's own report can
+    /// lag or stay behind, and starting from it threw the picture back to 1x or straight in. A
+    /// report that moves well after the last command means the camera was zoomed by hand.
+    public var glideStart: Double {
+        if let held = snapshot.preview ?? snapshot.optimistic { return held }
+        if snapshot.touched, !liveMoved { return fallback }
+        return facts().status.zoomFactor ?? fallback
+    }
+    private var commandedAt: TimeInterval = 0
+    private var lastLive: Double?
+    private var liveMoved = false
+    /// Seconds the camera's report may still follow a command.
+    private static let reportLag: TimeInterval = 1.5
+
     public var dialReadout: Double {
         CamFov.continuousReadout(
             live: facts().status.zoomFactor, preview: snapshot.preview,
@@ -93,11 +107,18 @@ public final class DjiAppleZoomGesture {
     public func reset() {
         generation &+= 1
         invocation &+= 1
+        commandedAt = 0
+        lastLive = nil
+        liveMoved = false
         let admitted = commit(.init())
         guard admits(admitted) else { return }
         color.reset()
     }
     public func observe(_ status: CameraStatus) {
+        if let live = status.zoomFactor, lastLive.map({ abs($0 - live) > 0.02 }) ?? true {
+            if lastLive != nil, snapshot.preview == nil, now() - commandedAt > Self.reportLag { liveMoved = true }
+            lastLive = live
+        }
         var next = snapshot
         if let expected = next.optimistic {
             if now() >= (next.pinDeadline ?? now())
@@ -123,13 +144,20 @@ public final class DjiAppleZoomGesture {
         if next != snapshot { _ = commit(next) }
     }
     public func updatePinch(magnification: Double) {
+        drive(anchor: nil) { CamFov.pinchFactor(anchor: $0, magnification: magnification, max: $1) }
+    }
+    /// One step of a held zoom key, as a factor and not as a ratio to the camera's report.
+    public func glide(to factor: Double) {
+        drive(anchor: glideStart) { CamFov.clamp(factor, max: $1) }
+    }
+    private func drive(anchor: Double?, target: (_ anchor: Double, _ limit: Double) -> Double) {
         guard facts().supportsZoom else { return }
         var admitted = begin()
         event(.cancelProgrammedMove)
         guard admits(admitted) else { return }
         if snapshot.preview == nil {
             var next = snapshot
-            next.anchor = facts().status.zoomFactor ?? next.optimistic ?? next.stop
+            next.anchor = anchor ?? facts().status.zoomFactor ?? next.optimistic ?? next.stop
             next.optimistic = nil
             next.pinDeadline = nil
             next.lastLens = nil
@@ -137,9 +165,7 @@ public final class DjiAppleZoomGesture {
             admitted = commit(next)
             guard admits(admitted) else { return }
         }
-        let factor = CamFov.pinchFactor(
-            anchor: snapshot.anchor, magnification: magnification,
-            max: facts().stops.last ?? 1)
+        let factor = target(snapshot.anchor, facts().stops.last ?? 1)
         guard !blocksRecording(factor), admits(admitted) else { return }
         guard inColor { color.dropForZoom(factor) }, admits(admitted) else { return }
         if color.holding(factor) {
@@ -405,6 +431,8 @@ public final class DjiAppleZoomGesture {
         var next = snapshot
         next.stop = factor
         next.touched = true
+        commandedAt = now()
+        liveMoved = false
         return commit(next)
     }
     private func noteSlider(_ factor: Double) -> Bool {

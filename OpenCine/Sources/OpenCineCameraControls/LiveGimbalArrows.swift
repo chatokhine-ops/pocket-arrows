@@ -209,12 +209,23 @@
     }
 
     /// Whether a zoom key is down, shared with the running zoom.
-    @MainActor private final class ZoomHold { var down = false }
+    @MainActor private final class ZoomHold {
+        var down = false
+        var pressedAt = 0.0
+        /// When a short tap ended, and which key it was: a second tap soon after goes all the way.
+        var tapEndedAt = -10.0
+        var tapZoomIn = true
+    }
 
     /// TURN SPEED and ZOOM SPEED, chosen before a move, and the two zoom keys.
     struct LiveMoveSpeedPanel<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
-        static var size: CGSize { CGSize(width: 232, height: 124) }
+        /// Upright the keys take two rows, so the panel fits between the open tool palette and the
+        /// arrows and covers neither.
+        static func size(tall: Bool) -> CGSize {
+            tall ? CGSize(width: 171, height: 166) : CGSize(width: 232, height: 124)
+        }
         let host: Host
+        let tall: Bool
         let enabled: Bool
         let showsZoom: Bool
         let handle: AnyGesture<Void>
@@ -228,28 +239,14 @@
             VStack(alignment: .trailing, spacing: 6) {
                 row("TURN SPEED", $turnSpeed)
                 if showsZoom { row("ZOOM SPEED", $zoomSpeed) }
-                HStack(spacing: 6) {
-                    if showsZoom {
-                        zoomKey("minus", "Zoom out", zoomIn: false)
-                        zoomKey("plus", "Zoom in", zoomIn: true)
+                if tall {
+                    if showsZoom { HStack(spacing: 6) { zoomKeys } }
+                    HStack(spacing: 6) { bodyKeys }
+                } else {
+                    HStack(spacing: 6) {
+                        if showsZoom { zoomKeys }
+                        bodyKeys
                     }
-                    if showsZoom {
-                        Button { endZoom(); GimbalMoveOwner.stopAll(); host.cycleZoom(to: 1) } label: {
-                            Text(verbatim: "1×")
-                                .font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.text)
-                                .frame(width: 38, height: 36)
-                                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
-                        }
-                        .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
-                    }
-                    // Whole-body moves by the camera itself. While recording each takes a longer press,
-                    // so a stray touch cannot spoil the shot.
-                    bodyMove("Turn around 180°", hint: "Recording: hold to turn around") {
-                        Text(verbatim: "180°").font(.system(size: 13, weight: .bold))
-                    } move: { host.flipGimbal() }
-                    bodyMove("Recenter", hint: "Recording: hold to recenter") {
-                        Image(systemName: "scope").font(.system(size: 16, weight: .bold))
-                    } move: { host.performGimbalDoubleTap() }
                 }
             }
             .padding(6)
@@ -257,6 +254,31 @@
             .allowsHitTesting(enabled)
             .onChange(of: enabled) { _, on in if !on { endZoom() } }
             .onDisappear { endZoom() }
+        }
+
+        @ViewBuilder private var zoomKeys: some View {
+            zoomKey("minus", "Zoom out", zoomIn: false)
+            zoomKey("plus", "Zoom in", zoomIn: true)
+        }
+
+        @ViewBuilder private var bodyKeys: some View {
+            if showsZoom {
+                Button { endZoom(); GimbalMoveOwner.stopAll(); host.cycleZoom(to: 1) } label: {
+                    Text(verbatim: "1×")
+                        .font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.text)
+                        .frame(maxWidth: tall ? .infinity : 38).frame(height: 36)
+                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
+            }
+            // Whole-body moves by the camera itself. While recording each takes a longer press,
+            // so a stray touch cannot spoil the shot.
+            bodyMove("Turn around 180°", hint: "Recording: hold to turn around") {
+                Text(verbatim: "180°").font(.system(size: 13, weight: .bold))
+            } move: { host.flipGimbal() }
+            bodyMove("Recenter", hint: "Recording: hold to recenter") {
+                Image(systemName: "scope").font(.system(size: 16, weight: .bold))
+            } move: { host.performGimbalDoubleTap() }
         }
 
         private func bodyMove(
@@ -270,7 +292,7 @@
             } label: {
                 label()
                     .foregroundStyle(Palette.text)
-                    .frame(width: 42, height: 36)
+                    .frame(maxWidth: tall ? .infinity : 42).frame(height: 36)
                     .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
             }
             .buttonStyle(.plain)
@@ -310,7 +332,23 @@
 
         private func zoomKey(_ symbol: String, _ title: String, zoomIn: Bool) -> some View {
             HoldKey(title: title) { down in
-                if down, enabled { startZoom(zoomIn: zoomIn) } else if zoomDirection == zoomIn { releaseZoom() }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard down, enabled else {
+                    if zoomDirection == zoomIn { releaseZoom() }
+                    zoomHeld.tapEndedAt = now - zoomHeld.pressedAt < 0.25 ? now : -10
+                    zoomHeld.tapZoomIn = zoomIn
+                    return
+                }
+                if zoomHeld.tapZoomIn == zoomIn, now - zoomHeld.tapEndedAt < 0.3 {
+                    // Double tap: all the way in, or all the way out, at once.
+                    zoomHeld.pressedAt = -10
+                    endZoom()
+                    GimbalMoveOwner.stopAll()
+                    host.cycleZoom(to: zoomIn ? host.zoomStops.last ?? 1 : 1)
+                    return
+                }
+                zoomHeld.pressedAt = now
+                startZoom(zoomIn: zoomIn)
             } label: { down in
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .bold))
@@ -327,7 +365,7 @@
             if zooming != nil, zoomDirection == zoomIn { zoomHeld.down = true; return }
             endZoom()
             GimbalMoveOwner.stopAll()
-            let anchor = max(host.zoomFactor, 1)
+            let anchor = max(host.zoomGlideStart, 1)
             let limit = host.zoomStops.last ?? 1
             let held = zoomHeld
             held.down = true
@@ -337,13 +375,16 @@
                 var glide = ZoomGlide(from: anchor, zoomIn: zoomIn, max: limit)
                 var last = ProcessInfo.processInfo.systemUptime
                 while !Task.isCancelled, !glide.finished {
-                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+                    // Just over the 50 ms the link leaves between two zoom commands: every step
+                    // goes out at once and the steps stay even. At 40 ms some were held back, and
+                    // the picture moved in jerks.
+                    do { try await Task.sleep(for: .milliseconds(54)) } catch { return }
                     guard let host else { return }
                     let time = ProcessInfo.processInfo.systemUptime
                     let speed = ZoomDrive.Speed(rawValue: zoomSpeed) ?? .one
                     let factor = glide.tick(dt: time - last, held: held.down, speed: speed)
                     last = time
-                    host.updateZoomPinch(magnification: factor / anchor)
+                    host.glideZoom(to: factor)
                 }
                 guard !Task.isCancelled else { return }
                 endZoom()

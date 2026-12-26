@@ -105,6 +105,11 @@ extension AppModel: LiveChromeHost {
     var zoomStops: [Double] { session.zoomStops }
     func cycleZoom(to ratio: Double) { commitZoomCycle(ratio) }
     func zoomPinchWillBegin() { control.cancelEdit(.zoom) }
+    var zoomGlideStart: Double {
+        if case .zoom(let pending)? = control.pending[.zoom] { return pending }
+        return session.zoomGlideStart
+    }
+    func glideZoom(to factor: Double) { session.glideZoom(to: factor) }
     var canLockAutoExposure: Bool { session.canLockAutoExposure }
     func lockAutoExposure() -> Bool { session.lockAutoExposure() }
     func showControlNote(_ note: String) { session.controlNote = note }

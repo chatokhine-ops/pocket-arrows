@@ -60,6 +60,9 @@
         func zoomPinchWillBegin()
         func updateZoomPinch(magnification: Double)
         func endZoomPinch()
+        /// Where a held zoom key starts, and one step of it.
+        var zoomGlideStart: Double { get }
+        func glideZoom(to factor: Double)
         /// Where the zoom dial's presets are kept. The default is the app's standard defaults
         /// under the `MonitorOperator` prefix; a host may name its own prefix.
         var zoomPresetStore: MonitorZoomPresetStore { get }

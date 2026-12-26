@@ -2038,6 +2038,8 @@ final class CameraSession {
     }
 
     func endZoomPinch() { zoomGesture.endPinch() }
+    var zoomGlideStart: Double { zoomGesture.glideStart }
+    func glideZoom(to factor: Double) { zoomGesture.glide(to: factor) }
 
     /// Cycle button. Body stops are sliders (Pro 217 / 651 / 1302 / 2604).
     func setZoom(_ factor: Double, onStage: (@MainActor (ControlWireEvent) -> Void)? = nil) {

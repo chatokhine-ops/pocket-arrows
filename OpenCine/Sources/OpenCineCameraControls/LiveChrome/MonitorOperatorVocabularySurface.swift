@@ -129,7 +129,12 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
                 capture: {
                     .captureSheetHost(host, section: .cameraValues, presentedSheet: presented,
                         open: { sheet in
-                            if sheet == .resolution { interaction.topMenu = interaction.topMenu == .recFormat ? nil : .recFormat }
+                            // One place for the exposure: the scale with the sun, not a panel over
+                            // half the screen.
+                            if sheet == .shutter, host.cameraStatus.expoMode == .auto {
+                                host.captureSheet = nil; interaction.topMenu = nil
+                                host.assist.toggle(.evMeter)
+                            } else if sheet == .resolution { interaction.topMenu = interaction.topMenu == .recFormat ? nil : .recFormat }
                             else if sheet == .color { interaction.topMenu = interaction.topMenu == .color ? nil : .color }
                             else { host.captureSheet = CaptureReadoutAdmission.replacing(host.captureSheet,
                                 with: CaptureReadoutAdmission.opening(sheet, isPhoto: host.cameraStatus.isPhoto)) }
@@ -264,6 +269,10 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
     /// feed's trailing bottom corner. Unknown keeps the cluster's place.
     var motionCluster: Bool { host.controlCapabilities.gimbal.support != .unsupported }
     var cluster: GimbalCluster { layout.gimbalCluster(showGimbalButton: showsGimbal) }
+    /// Upright, the saved positions lie in one row over the speeds and the arrows.
+    var uprightStripTop: CGFloat {
+        rect(cluster.stick).maxY - LiveMoveSpeedPanel<Host, Host.Palette>.size(tall: true).height - 8 - 52
+    }
     func rect(_ region: MonitorLayoutRegion) -> CGRect {
         CGRect(x: region.x, y: region.y, width: region.width, height: region.height)
     }
@@ -316,16 +325,15 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
         }
         if host.assist.isVisible(.evMeter), !host.sessionRecovery.isRecovering {
             let height = LiveExposureSlider<Host, Host.Palette>.height(in: a.layout.viewport)
-            // Upright, the open tool palette grows up the left edge: the scale stands beside it.
-            let palette = a.layout.presentation.flatMap { layout in
-                layout.portrait
-                    ? MonitorAssistPaletteLayout.fieldMonitorFootprint(
-                        layout, toolCount: 18, safeTop: Double(a.layout.safeArea.top), expanded: true).cgRect
-                    : nil
-            }
-            let leading = max(a.layout.onFeed.minX + 6, palette.map { $0.maxX + 8 } ?? 0)
-            MovablePanel(name: "exposure", base: CGRect(x: leading, y: a.layout.onFeed.midY - height / 2,
-                width: LiveExposureSlider<Host, Host.Palette>.width, height: height), viewport: a.layout.viewport) { handle in
+            // Upright it stands at the right edge, above the positions: the open tool palette takes
+            // the left one, and both stay in use together.
+            let upright = a.layout.viewport.height > a.layout.viewport.width
+            let width = LiveExposureSlider<Host, Host.Palette>.width
+            let place = upright
+                ? CGPoint(x: a.layout.viewport.width - 6 - width, y: max(a.layout.safeArea.top + 44, a.uprightStripTop - 8 - height))
+                : CGPoint(x: a.layout.onFeed.minX + 6, y: a.layout.onFeed.midY - height / 2)
+            MovablePanel(name: upright ? "exposure-right" : "exposure", base: CGRect(x: place.x, y: place.y,
+                width: width, height: height), viewport: a.layout.viewport) { handle in
                 LiveExposureSlider<Host, Host.Palette>(host: host,
                     enabled: !a.locked && !host.coverOpen && a.interactive && !a.capturePresented, handle: handle)
             }
@@ -341,24 +349,25 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
                 // After the zoom fade, so a picker or the zoom dial still hides it from VoiceOver.
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(2)
             let stick = a.rect(a.cluster.stick)
-            let panel = LiveMoveSpeedPanel<Host, Host.Palette>.size
+            let upright = a.layout.viewport.height > a.layout.viewport.width
+            let panel = LiveMoveSpeedPanel<Host, Host.Palette>.size(tall: upright)
             let drives = !a.locked && !host.coverOpen && a.interactive && !a.capturePresented
                 && !host.gimbalCalibration.isRunning
-            MovablePanel(name: "speeds", base: CGRect(x: stick.maxX - max(stick.width, 118) - 10 - panel.width, y: stick.maxY - 64 - panel.height,
+            MovablePanel(name: upright ? "speeds-tall" : "speeds", base: CGRect(x: stick.maxX - max(stick.width, 118) - 10 - panel.width,
+                y: stick.maxY - (upright ? 0 : 64) - panel.height,
                 width: panel.width, height: panel.height), viewport: a.layout.viewport) { handle in
-                LiveMoveSpeedPanel<Host, Host.Palette>(host: host, enabled: drives, showsZoom: a.source.zoom == true, handle: handle)
+                LiveMoveSpeedPanel<Host, Host.Palette>(host: host, tall: upright, enabled: drives, showsZoom: a.source.zoom == true, handle: handle)
             }
                 .id("live-speed-panel-\(a.layout.viewport.height > a.layout.viewport.width)")
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
             // The saved positions: beside the speeds in landscape, a full row above them in portrait.
-            let upright = a.layout.viewport.height > a.layout.viewport.width
             let speedsLeft = stick.maxX - max(stick.width, 118) - 10 - panel.width
             let strip = upright
-                ? CGRect(x: 10, y: stick.maxY - 64 - panel.height - 58, width: a.layout.viewport.width - 20, height: 52)
+                ? CGRect(x: speedsLeft, y: a.uprightStripTop, width: a.layout.viewport.width - 10 - speedsLeft, height: 52)
                 : CGRect(x: max(90, speedsLeft - 10 - 330), y: stick.maxY - 116, width: min(330, max(180, speedsLeft - 100)), height: 52)
-            MovablePanel(name: "positions", base: strip, viewport: a.layout.viewport) { handle in
+            MovablePanel(name: upright ? "positions-upright" : "positions", base: strip, viewport: a.layout.viewport) { handle in
                 LiveGimbalPresets<Host, Host.Palette>(host: host, enabled: drives, handle: handle)
             }
                 .id("live-positions-\(upright)")

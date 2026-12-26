@@ -78,7 +78,7 @@
         /// Saves where the camera points now. Nil when it does not report its position.
         func save(from host: Host) -> GimbalPreset? {
             guard presets.count < Self.limit, let live = host.overlayGimbalWaypoint else { return nil }
-            let preset = GimbalPreset(name: "", yaw: live.yawDeg, pitch: live.pitchDeg, zoom: max(1, host.zoomFactor))
+            let preset = GimbalPreset(name: "", yaw: live.yawDeg, pitch: live.pitchDeg, zoom: max(1, host.zoomGlideStart))
             presets.append(preset)
             current = preset.id
             store()
@@ -90,7 +90,7 @@
             else { return false }
             presets[index].yaw = live.yawDeg
             presets[index].pitch = live.pitchDeg
-            presets[index].zoom = max(1, host.zoomFactor)
+            presets[index].zoom = max(1, host.zoomGlideStart)
             current = id
             store()
             return true
@@ -117,7 +117,7 @@
         func go(to preset: GimbalPreset, seconds: Double, host: Host) -> Bool {
             guard let live = host.overlayGimbalWaypoint else { return false }
             GimbalMoveOwner.take { [weak self] in self?.stop() }
-            let zoom = max(1, host.zoomFactor)
+            let zoom = max(1, host.zoomGlideStart)
             let store = UserDefaults.standard
             let motors = store.data(forKey: motorsKey)
                 .flatMap { try? JSONDecoder().decode([GimbalArrowDrive.Motor].self, from: $0) } ?? []
@@ -183,7 +183,7 @@
             host.updateGimbalStick(
                 x: mirrored ? -out.yaw : out.yaw, y: out.pitch, mapping: GimbalStick.Mapping(deadzone: 0, curve: .linear))
             beat += 1
-            if let zoomAnchor, beat % 2 == 0 { host.updateZoomPinch(magnification: out.zoom / zoomAnchor) }
+            if zoomAnchor != nil, beat % 2 == 0 { host.glideZoom(to: out.zoom) }
         }
     }
 
@@ -244,7 +244,7 @@
             .task {
                 while !Task.isCancelled {
                     let live = host.sessionRecovery == .idle ? host.overlayGimbalWaypoint : nil
-                    if last.note(live, zoom: host.zoomFactor) {
+                    if last.note(live, zoom: host.zoomGlideStart) {
                         if resumes, enabled, let offer = last.offer { startResume(offer) } else { last.dismiss() }
                     }
                     do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
