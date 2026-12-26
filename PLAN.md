@@ -58,5 +58,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 12. The card display at the top left starts with the remaining recording TIME at every launch, not with the gigabytes. A tap still changes it for the session.
 13. 4K 25P, NORMAL and VIDEO all open the same card. Only 4K 25P opens it, with everything in it (size, fps, colour, mode). NORMAL and VIDEO become plain small captions, not keys: on their side, one above the other to the right of 4K 25P, no taller than it; upright, both small under 4K 25P. They still show the colour and mode in force (Timelapse and so on).
    Lock for this build: it goes on blocking everything as the operator leaned to, apart from DISP and the sun after a long press.
+14. PHOTO: with MODE on Photo the key takes no picture (reported by the operator). The code sends `0x02/0x01` `01` as intended for the Pocket 3; a log of one attempt is needed.
+   Power off: on 26 Dec 2026 the operator agreed to a trial of the hibernate command `53/10` `01 00 00 00` on the terms above.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
