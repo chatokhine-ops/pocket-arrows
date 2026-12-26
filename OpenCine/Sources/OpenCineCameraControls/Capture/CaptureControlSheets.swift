@@ -227,25 +227,7 @@
                         }
                     } else {
                         content
-                        if sheet != .resolution, !modeTabs.isEmpty { modeBar }
-                        if let onSelectRecordingCategory,
-                            recordingCategories.count > 1,
-                            MonitorCapturePopupChrome.showsRecordingCategoryTabs(
-                                portrait: showsRecordingCategories, kind: .details)
-                        {
-                            MonitorCaptureTabs(
-                                options: recordingCategories, selection: sheet,
-                                title: {
-                                    $0 == .resolution ? localized("Format") : $0 == .color ? localized("Color") : localized("Mode")
-                                }
-                            ) { category in
-                                guard canApplyDrum else { return }
-                                cancelDrumSend()
-                                onSelectRecordingCategory(
-                                    CaptureReadoutAdmission.opening(
-                                        category, isPhoto: isPhoto))
-                            }
-                        }
+                        if ![.resolution, .color, .mode].contains(sheet), !modeTabs.isEmpty { modeBar }
                         if sheet == .iso, host.controlCapabilities.nativeISO.hop == true {
                             nativeIsoHopToggle
                         }
@@ -535,53 +517,77 @@
                 }
             case .audio:
                 audioBody
-            case .mode:
-                choiceDrum(
-                    CaptureLists.operatorShootingModes(
-                        from: host.cameraStatus, model: connectedBody
-                    )
-                    .map { $0.label(for: connectedBody, in: host.labelProfile) },
-                    selected: host.currentShootingMode?.label(
-                        for: connectedBody, in: host.labelProfile),
-                    isInteractive: !host.cameraStatus.isRecording
-                ) { label in
-                    guard !host.cameraStatus.isRecording else { return }
-                    if let mode = CaptureLists.operatorShootingModes(
-                        from: host.cameraStatus, model: connectedBody
-                    ).first(where: {
-                        $0.label(for: connectedBody, in: host.labelProfile) == label
-                    }), mode != .livePhoto {
-                        host.commit(.shootingMode(mode), from: .sheet(commonField))
+            case .resolution, .color, .mode:
+                videoCard
+            }
+        }
+
+        /// Size, frame rate, color and shooting mode on one card. Every choice is in sight and takes
+        /// one tap; the operator never has to know which of three menus holds it.
+        private var videoCard: some View {
+            let status = host.cameraStatus
+            let free = canApplyDrum && !status.isRecording
+            let choices = CaptureVideoFormatChoices.make(available: pickerVideoFormats, current: currentVideoFormat)
+            let place = CaptureFormatPickerState(choices: choices, current: currentVideoFormat)
+            let aspects = place.aspects(choices).compactMap { $0 }
+            let sizes = place.resolutions(choices).compactMap { $0 }
+            let modes = CaptureLists.operatorShootingModes(from: status, model: connectedBody)
+            return VStack(alignment: .leading, spacing: 8) {
+                if !isPhoto {
+                    if aspects.count > 1 {
+                        MonitorChoiceRow("SHAPE", aspects, selected: place.aspect, enabled: free, title: \.title) {
+                            choose(place, aspect: $0, size: place.resolution, choices: choices)
+                        }
+                    }
+                    MonitorChoiceRow("SIZE", sizes, selected: place.resolution, enabled: free, title: \.title) {
+                        choose(place, aspect: place.aspect, size: $0, choices: choices)
+                    }
+                    MonitorChoiceRow("FPS", place.visibleChoices(choices).map(\.drumTitle),
+                        selected: choices.first { $0.value == place.value }?.drumTitle, enabled: free, title: { $0 }
+                    ) { rate in
+                        var next = place
+                        if let choice = next.selectDrum(rate, choices: choices, enabled: true) { send(choice.value) }
+                    }
+                    MonitorChoiceRow("COLOR", colorWheelLabels,
+                        selected: status.colorMode?.label(for: host.bodyFamily, in: host.labelProfile), enabled: free,
+                        title: { $0 }
+                    ) { label in
+                        guard let mode = ColorMode(label: label, in: host.labelProfile), mode != status.colorMode
+                        else { return }
+                        hapticTick()
+                        host.commit(.colorMode(mode), from: .sheet(commonField))
                     }
                 }
-            case .resolution:
-                if let panel = host.nativeCapturePanel(.resolution, enabled: canApplyDrum) {
-                    panel
-                } else if isPhoto {
-                    Text("Photo", bundle: .module)
-                        .font(MonitorTheme.font(16, weight: .semibold))
-                        .foregroundStyle(MonitorTheme.text)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel(localized("Photo"))
-                } else {
-                    formatPicker
+                MonitorChoiceRow("MODE", modes, selected: host.currentShootingMode, enabled: free,
+                    title: { $0.label(for: connectedBody, in: host.labelProfile) }
+                ) { mode in
+                    guard mode != .livePhoto else { return }
+                    hapticTick()
+                    host.commit(.shootingMode(mode), from: .sheet(commonField))
                 }
-            case .color:
-                // One popup for codec and colour: the codec choices the camera offers, then its
-                // colour choices. The colour drum keeps each camera's existing behaviour.
-                CaptureCodecColorPanel(
-                    choices: host.recordingCodecColor,
-                    enabled: canApplyDrum && !host.cameraStatus.isRecording,
-                    selectCodec: { id in
-                        guard canApplyDrum, !host.cameraStatus.isRecording else { return }
-                        host.commitRecordingCodec(id)
-                    }
-                ) {
-                    if let panel = host.nativeCapturePanel(.color, enabled: canApplyDrum) { panel }
-                    else { CaptureDrumWheel<Host>(options: colorWheelLabels, selection: $drumSelection) }
+                if status.isRecording {
+                    Text(verbatim: "Stop recording to change these.")
+                        .font(MonitorTheme.font(11)).foregroundStyle(MonitorTheme.muted)
                 }
             }
         }
+
+        private func choose(
+            _ place: CaptureFormatPickerState<VideoFormat>, aspect: CaptureFormatGroup?, size: CaptureFormatGroup?,
+            choices: [CaptureFormatChoice<VideoFormat>]
+        ) {
+            var next = place
+            if let choice = next.select(
+                imageArea: place.imageArea, aspect: aspect, resolution: size, choices: choices, enabled: true)
+            { send(choice.value) }
+        }
+
+        private func send(_ format: VideoFormat) {
+            hapticTick()
+            applyVideoFormat(resolution: format.resolution, frameRate: format.frameRate)
+        }
+
+        private func hapticTick() { OperatorSettingsHaptics.selection(enabled: host.hapticsEnabled) }
 
         private var focusRows: some View {
             let selected =
@@ -672,36 +678,6 @@
                     set: { if canApplyDrum { host.nativeISOHopEnabled = $0 } }))
         }
 
-        private struct FormatSource: Hashable {
-            let camera: UUID?
-            let phase: String
-            let snapshot: CaptureQuickSnapshot.SourceIdentity?
-        }
-
-        private var formatSource: AnyHashable {
-            AnyHashable(FormatSource(camera: host.connectedCameraID, phase: host.sessionPhaseLabel,
-                snapshot: host.quickSnapshot(.resolution)?.sourceIdentity))
-        }
-
-        private var formatPicker: some View {
-            let source = formatSource
-            return CaptureFormatPicker(
-                choices: CaptureVideoFormatChoices.make(available: pickerVideoFormats, current: currentVideoFormat),
-                current: currentVideoFormat, enabled: canApplyDrum && !pickerVideoFormats.isEmpty,
-                haptics: host.hapticsEnabled, sourceIdentity: source, followsReadback: !host.formatPinActive,
-                isCurrent: { canApplyDrum && formatSource == source }
-            ) { choice in
-                guard canApplyDrum, formatSource == source, pickerVideoFormats.contains(choice.value) else { return }
-                applyVideoFormat(resolution: choice.value.resolution, frameRate: choice.value.frameRate)
-            }
-        }
-
-        private var aspectBar: some View {
-            MonitorCaptureTabs(
-                options: formatAspects, selection: selectedAspect,
-                title: { $0.label }, select: handleAspectChange)
-        }
-
         /// The one capture mode strip every camera's popup draws (`LadderSheet` uses it too).
         private var modeBar: some View {
             ModeBar(tabs: modeTabs, selected: selectedMode, enabled: true) { index in
@@ -723,7 +699,6 @@
 
         private var headerTitle: String {
             if isEvSheet { return "EXPOSURE (EV)" }
-            if sheet == .color { return host.recordingCodecColor.title }
             return sheet.headerLabel
         }
 
@@ -742,10 +717,6 @@
         }
 
         private var isPhoto: Bool { host.cameraStatus.isPhoto }
-
-        private var recordingCategories: [CaptureSheet] {
-            CaptureLists.recordingCategories(isPhoto: isPhoto)
-        }
 
         private var modeTabs: [String] {
             switch sheet {
@@ -1142,26 +1113,6 @@
                 from: .sheet(commonField))
         }
 
-        private func handleAspectChange(_ aspect: VideoAspect) {
-            guard canApplyDrum, aspect != selectedAspect else { return }
-            selectedAspect = aspect
-            let sizes = formatResolutions
-            guard let match =
-                sizes.first(where: { $0.sizeTitle == currentResolution?.sizeTitle })
-                ?? sizes.first ?? currentResolution
-            else { return }
-            selectedMode = sizes.firstIndex(of: match) ?? 0
-            let rates = CamCapVideoFormat.frameRates(
-                available: pickerVideoFormats,
-                resolution: match,
-                current: currentFrameRate)
-            guard let rate = currentFrameRate.flatMap({ rates.contains($0) ? $0 : nil })
-                ?? rates.first else { return }
-            drumSelection = rate.drumLabel
-            lastApplied = drumSelection
-            applyVideoFormat(resolution: match, frameRate: rate)
-        }
-
         /// Auto SET keeps tint (Mimo). Tint pad must not kick Auto into Custom.
         private func applyTint(_ tint: Int) {
             guard canApplyDrum else { return }
@@ -1545,9 +1496,7 @@
             case .aperture: localized("APERTURE")
             case .exposure: localized("EXPOSURE MODE")
             case .audio: localized("AUDIO")
-            case .mode: localized("SHOOTING MODE")
-            case .resolution: localized("FORMAT")
-            case .color: localized("COLOR")
+            case .mode, .resolution, .color: "VIDEO"
             }
         }
 

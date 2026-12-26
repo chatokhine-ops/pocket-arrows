@@ -109,28 +109,10 @@
             _ name: String, _ options: [T], selected: T,
             title: @escaping (T) -> String, select: @escaping (T) -> Void
         ) -> some View {
-            HStack(spacing: 5) {
-                Text(verbatim: name).font(MonitorTheme.font(10, weight: .bold))
-                    .foregroundStyle(MonitorTheme.secondary).frame(width: 44, alignment: .leading)
-                ForEach(options, id: \.self) { option in
-                    let on = option == selected
-                    Button {
-                        guard canApply, !on else { return }
-                        OperatorSettingsHaptics.selection(enabled: model.hapticsEnabled)
-                        select(option)
-                    } label: {
-                        Text(verbatim: title(option)).font(MonitorTheme.font(11, weight: .semibold))
-                            .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.75)
-                            .foregroundStyle(on ? Color.black : MonitorTheme.text)
-                            .frame(maxWidth: .infinity, minHeight: 36, maxHeight: 36)
-                            .background(on ? Color.white : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                    }
-                    .buttonStyle(MonitorButtonStyle())
-                    .accessibilityLabel(Text(verbatim: "\(name) \(title(option))"))
-                    .accessibilityAddTraits(on ? .isSelected : [])
-                }
+            MonitorChoiceRow(name, options, selected: selected, enabled: canApply, title: title) { option in
+                OperatorSettingsHaptics.selection(enabled: model.hapticsEnabled)
+                select(option)
             }
-            .opacity(canApply ? 1 : 0.5)
         }
     }
 #endif
