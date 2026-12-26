@@ -1062,7 +1062,9 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
                     .modifier(ChromeEditableModifier<Host>(section: .statusBar, mode: editing))
             }
         } link: {
-            if mounts(.statusBar) {
+            // Upright, the time left on the card has the room beside the camera housing to itself.
+            // The signal bars stay in landscape.
+            if mounts(.statusBar), status.storage == nil {
                 telemetry(horizontal: true, showsLink: true, showsPower: false)
                     .allowsHitTesting(!assistInspectorPresented)
                     .accessibilityHidden(assistInspectorPresented || instrumentsHidden)

@@ -86,6 +86,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
    26 Dec 2026, 1.5.4 on his phone: the shortcut works, "Actions wants to join" appears, Join connects.
 9. No tap on Connect either (1.5.5): the camera used last connects by itself on opening Mimono, once per opening.
 10. After Save to Photos and a visit to Photos the link showed Reconnecting, "Waiting for a new live picture" (1.5.4). In the code: leaving the app from Media kept no picture and renewed nothing. 1.5.5: it does, unless a list is read or a file copied. His case not proved by a log yet.
+11. Upright, the time left on the card did not fit beside the Wi-Fi signal pill (icon and bars; he took it for Wi-Fi and Bluetooth). 1.5.5: the pill is shown in landscape only.
 Export to Photos works: confirmed 26 Dec 2026.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
 Photo confirmed ("Photo taken").
