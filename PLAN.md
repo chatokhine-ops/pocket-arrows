@@ -42,6 +42,8 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 1. Waking the phone: the link survives the sleep (packets and status fresh at wake, three times out of three). iOS drops the decoder (-12903), the camera leaves two keyframe requests unanswered (4 s), then the endpoint is rebuilt; the picture is back 9 to 15 s after waking. Go to the endpoint rebuild at once on waking, and find out why it takes 5 to 10 s itself.
 2. Resume Frame moved a camera the operator had carried elsewhere: offer the old framing only when the camera comes back centred, as after a restart.
 3. SOUND: the camera answers 20 of the parameters 0 to 0xFF and none of them follows Sounds (Low / Mute / Low). Remove the row.
-4. White balance (agreed with the operator). Auto shows the Kelvin the camera chose. AWB Lock stays and must hold exactly the colour of Auto: on the camera the picture shifts, probably because the lock takes the Kelvin only and keeps the old tint (byte @6 of `cam_image_effect` in Auto is unread); confirm on a log first. Custom opens with the values in force, automatic or locked, so the picture does not jump.
+4. White balance (agreed with the operator). Auto shows the Kelvin the camera chose. AWB Lock stays and must hold exactly the colour of Auto. Custom opens with the values in force, automatic or locked, so the picture does not jump.
+   Measured on the camera, same light: the lock set 4000 K and the white turned blue; 4500 K was still blue; 5000 K looked like Auto. So the Kelvin read from Auto (byte @5 of `cam_image_effect`) is about 1000 K low here. Tint is live in Auto (+9, later +8, untouched) and is carried over. One light only, by eye: log the raw bytes, and let the lock compare the picture's red to blue before and after and correct the Kelvin.
+5. The wake-up fault (1) also happens after a visit to another app.
 
-Still to check: the FOCUS, AUDIO and GIMBAL cards, video export, the Hotspot set-up.
+Still to check: the AUDIO and GIMBAL cards, video export, the Hotspot set-up.
