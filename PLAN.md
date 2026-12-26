@@ -90,6 +90,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 12. EXPOSURE card: with Angle chosen no angle was lit, and "Speed 1/50" beside SHUTTER 1/50 only confused. Written, not built (after 1.5.5): the SHOW row and the angle are gone, SHUTTER 1/N stays.
 13. The sun in Manual: he agreed. Written, not built (after 1.5.5): the scale is the ISO, the sun moves only under his finger, a small arrow beside the scale is the camera's meter (the ISO at which it would read 0), its number under the scale. He wants it ergonomic and well designed: look at it on the phone with him.
 14. Power off from the phone: tried once with his yes on 26 Dec 2026 (`53/10` `01 00 00 00` over Bluetooth): the Pocket 3 stayed on. No public source knows a working command. Written, not built (after 1.5.5): the command and the 5 s hold are removed. Nothing more is to be tried without a proven command. If one is found: a hold of 3 s, not 5 (his wish).
+15. A key that turns the camera's own screen off (his wish, 26 Dec 2026): no proven command for the Pocket 3 (stagecam issue 79). Meanwhile the camera's own setting "Scrn Off When Rec" 3 s. Add the key once a command is proven.
 From now on collect changes and build when he says so.
 Export to Photos works: confirmed 26 Dec 2026.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
