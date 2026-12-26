@@ -521,8 +521,6 @@ final class CameraSession {
     @ObservationIgnored private var needsForegroundRecover = false
     @ObservationIgnored private var whiteBalanceMatch: Task<Void, Never>?
     @ObservationIgnored private var lastLoggedAudioByte: UInt8?
-    /// The operator put the camera to sleep: a lost link is the wish, not a fault to repair.
-    @ObservationIgnored private var fallsAsleep = false
     /// Keeps the picture restorable while the app is off the screen.
     @ObservationIgnored private var backgroundPicture: Task<Void, Never>?
     /// Back on the screen without pictures to replay: only a new camera session helps.
@@ -1661,7 +1659,6 @@ final class CameraSession {
                 case .bleActivity:
                     self.lastBleNotifyAt = Date()
                 case .bleEnded:
-                    if self.fallsAsleep { return }
                     if case .live = self.phase {
                         if self.liveVideoIsFresh(), let camera = self.connectedCamera {
                             self.reconnectBleKeepingLive(camera)
@@ -1821,33 +1818,6 @@ final class CameraSession {
                 // Nothing else on the screen tells that a picture was taken.
                 if taken { self?.controlNote = "Photo taken" }
             })
-    }
-
-    /// Asked for by the operator after a five second hold and a yes. Once, never while recording.
-    /// The session ends with it: a reconnect would wake the camera again.
-    func sleepCamera() {
-        guard phase == .live, !status.isRecording, !controlBusy, !isBrowsingMedia, !gimbalCalibration.isRunning,
-            !fallsAsleep else {
-            controlNote = "Not now: the camera is busy."
-            return
-        }
-        let frame = Commands.hibernate()
-        fallsAsleep = true
-        ControlLiveLog.line("power: send sleep 0x53/0x10 payload=\(Duml.hex(frame.payload)) via=ble")
-        controlNote = "The camera goes to sleep"
-        ble.send(frame)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            guard let self, self.fallsAsleep else { return }
-            self.fallsAsleep = false
-            let alive = self.datalink?.lastStatusAt.map { Date().timeIntervalSince($0) < 1.5 } == true
-            ControlLiveLog.line("power: after sleep command alive=\(alive ? 1 : 0)")
-            if alive {
-                self.controlNote = "The camera stayed on. Hold its own record key to turn it off."
-            } else {
-                self.disconnect()
-            }
-        }
     }
 
     /// Explicit start or stop. Callers go through `control`, which checks the reported
@@ -4652,7 +4622,6 @@ final class CameraSession {
     }
 
     func beginSessionRecovery(reason: String, trigger: SessionRecoveryTrigger = .bleDropped) {
-        if fallsAsleep { return }
         let target = connectedCamera?.id.uuidString ?? recoverySnapshotStorage.targetID ?? reconnectTarget?.uuidString
         recoveryEpisode.begin(targetID: target, trigger: trigger, reason: reason)
     }

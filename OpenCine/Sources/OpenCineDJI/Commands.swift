@@ -67,14 +67,6 @@ public enum Commands {
             cmdSet: 0x53, cmdId: 0x10, payload: [0, 0, 0, 0])
     }
 
-    /// The same service with the value DJI's app names HIBERNATE, beside WAKE_UP (0) above. Sent
-    /// only when the operator asks for it. Not seen on the wire of a Pocket 3 yet.
-    public static func hibernate(id: UInt16 = 0x8054) -> Duml.Frame {
-        Duml.Frame(
-            sender: Duml.senderApp, receiver: Duml.rx1C, seq: id, flags: Duml.flagRequest,
-            cmdSet: 0x53, cmdId: 0x10, payload: [1, 0, 0, 0])
-    }
-
     public static func getWifiSsid(id: UInt16 = 0x8007) -> Duml.Frame { wifiQuery(0x07, id: id) }
     public static func getWifiPassword(id: UInt16 = 0x800E) -> Duml.Frame {
         wifiQuery(0x0E, id: id)
