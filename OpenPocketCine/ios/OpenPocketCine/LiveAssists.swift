@@ -176,8 +176,9 @@ enum OperatorPrefs {
     }
 
     static var shutterUsesAngle: Bool {
-        get { capture.shutterUsesAngle }
-        set { capture.shutterUsesAngle = newValue }
+        // Mimono shows the shutter as 1/50 only; a choice of Angle saved earlier has no effect.
+        get { false }
+        set { capture.shutterUsesAngle = false }
     }
 
     static var shutterAngleDegrees: Double {

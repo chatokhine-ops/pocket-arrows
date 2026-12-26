@@ -573,32 +573,14 @@
             .task { await host.refreshIsoLimit() }
         }
 
-        /// The shutter as 1/50 or as an angle, whichever the operator reads.
-        @ViewBuilder private func shutterRow(_ status: CameraStatus) -> some View {
-            if !isPhoto {
-                MonitorChoiceRow("SHOW", [false, true], selected: host.shutterUsesAngle, enabled: canApplyDrum,
-                    title: { $0 ? "Angle" : "Speed 1/50" }
-                ) {
-                    hapticTick()
-                    host.shutterUsesAngle = $0
-                }
-            }
-            if host.shutterUsesAngle, !isPhoto {
-                let angles: [Double] = [45, 90, 180, 270, 360]
-                MonitorChoiceRow("SHUTTER", angles, selected: angles.first { abs($0 - host.shutterAngleDegrees) < 1 },
-                    enabled: canApplyDrum, perLine: 5, title: { "\(Int($0))°" }
-                ) {
-                    hapticTick()
-                    host.commit(.shutterAngle($0), from: .sheet(commonField))
-                }
-            } else {
-                MonitorChoiceRow("SHUTTER",
-                    ManualExposureStart.shutters(available: CaptureLists.shutterDenoms(from: status), current: status.shutterDenom),
-                    selected: status.shutterDenom, enabled: canApplyDrum, perLine: 5, title: { "1/\($0)" }
-                ) {
-                    hapticTick()
-                    host.commit(.shutterDenom($0), from: .sheet(commonField))
-                }
+        /// The shutter as the camera counts it, 1/50. The angle showed the same value a second way.
+        private func shutterRow(_ status: CameraStatus) -> some View {
+            MonitorChoiceRow("SHUTTER",
+                ManualExposureStart.shutters(available: CaptureLists.shutterDenoms(from: status), current: status.shutterDenom),
+                selected: status.shutterDenom, enabled: canApplyDrum, perLine: 5, title: { "1/\($0)" }
+            ) {
+                hapticTick()
+                host.commit(.shutterDenom($0), from: .sheet(commonField))
             }
         }
 
