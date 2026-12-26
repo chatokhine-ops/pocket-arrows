@@ -113,11 +113,6 @@
             .monitorReadoutShadow()
             Spacer(minLength: cornerShown ? MonitorStatusCorner.leadingGap : 52)
             HStack(spacing: 10) {
-              if showsRecording || showsTimecode {
-                MonitorTakeReadout(
-                  layout: layout, status: status, showsRecording: showsRecording,
-                  showsTimecode: showsTimecode, clock: clock)
-              }
               // At its natural width: the leading readouts scale to make room, never the tiles.
               if cornerShown { corner().fixedSize(horizontal: true, vertical: false) }
             }
@@ -125,6 +120,17 @@
             .padding(.trailing, layout.recordingReadoutTrailingInset)
           }
           .frame(height: layout.status.height)
+          // The take stands in the middle of the screen, whatever the row's own insets are.
+          .overlay {
+            if showsRecording {
+              MonitorTakeReadout(
+                layout: layout, status: status, showsRecording: true,
+                showsTimecode: showsTimecode, clock: clock)
+                .fixedSize()
+                .offset(x: layout.viewport.width / 2 - (layout.status.x + layout.status.width / 2))
+                .allowsHitTesting(false)
+            }
+          }
         }
       }
       .overlay(alignment: .topLeading) {
@@ -178,7 +184,7 @@
           MonitorRecordingReadout(status: status, showsElapsed: false)
         }
         if showsRecording, status.recording == true, let elapsed = status.elapsedSeconds {
-          MonitorRunningTime(reported: elapsed, fontSize: layout.tablet ? 27 : 25)
+          MonitorRunningTime(reported: elapsed, fontSize: layout.tablet ? 18 : 16)
         }
       }
       .monitorReadoutShadow()

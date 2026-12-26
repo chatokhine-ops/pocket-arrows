@@ -70,3 +70,9 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 18. Media, Delete selected: the trash does nothing (reported by the operator). One selected file without a verified delete handle (`isDeletable`) disables the key for the whole selection, and the disabled key still looks red. Delete what can be deleted (`requestDelete(supportedSubset: true)`), say beforehand how many files stay and why, and dim the key when nothing can go. Never delete by an unverified handle. Confirm the cause on his card: does a single clip delete?
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
+
+## Next build, from the 1.5.2 test on the camera (26 Dec 2026)
+
+Confirmed on the camera: the picture is back at once after another app; the record key answers at once, the time runs large and even.
+
+1. On its side: REC and the running time in the top middle of the screen, the figures as large as the time left on the card (16 pt). Written, not built yet.
