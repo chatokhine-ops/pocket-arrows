@@ -34,3 +34,13 @@ Power off from the phone (wanted 2026-12-26, waits for the command):
 Camera sounds from the phone (wanted 2026-12-26, waits for the command):
 - One "Camera sounds" switch in the camera settings. No command is known for the Pocket 3; capture it
   from Mimo together with power off, if Mimo has them.
+
+## Next build: findings of the 1.5.1 test on the camera (26 Dec 2026)
+
+Confirmed on the camera: positions, tools not overlapping upright, zoom hold and double tap, Manual exposure with the sun, double tap on an arrow, Resume Frame.
+
+1. Waking the phone: the link survives the sleep (packets and status fresh at wake, three times out of three). iOS drops the decoder (-12903), the camera leaves two keyframe requests unanswered (4 s), then the endpoint is rebuilt; the picture is back 9 to 15 s after waking. Go to the endpoint rebuild at once on waking, and find out why it takes 5 to 10 s itself.
+2. Resume Frame moved a camera the operator had carried elsewhere: offer the old framing only when the camera comes back centred, as after a restart.
+3. SOUND: the camera answers 20 of the parameters 0 to 0xFF and none of them follows Sounds (Low / Mute / Low). Remove the row.
+
+Still to check: the VIDEO, WB, FOCUS, AUDIO and GIMBAL cards, video export, the Hotspot set-up.
