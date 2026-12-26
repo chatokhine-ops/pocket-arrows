@@ -151,8 +151,10 @@
                 return nil
             }
             if manual {
-                guard let iso = status.isoIndex, iso != .auto else {
-                    refuse("Choose an ISO first.")
+                // Without an ISO of its own yet, start from the one the camera uses now.
+                let set = status.isoIndex.flatMap { $0 == .auto ? nil : $0 }
+                guard let iso = set ?? IsoIndex.nearest(to: status.iso > 0 ? status.iso : 400, available: isoSteps) else {
+                    refuse("The camera offers no ISO now.")
                     return nil
                 }
                 return .iso(iso, metered: status.meteredEv.map { Double($0.thirds) / 3 } ?? 0)

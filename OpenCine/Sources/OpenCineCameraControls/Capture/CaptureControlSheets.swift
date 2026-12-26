@@ -227,11 +227,7 @@
                         }
                     } else {
                         content
-                        if ![.resolution, .color, .mode].contains(sheet), !modeTabs.isEmpty { modeBar }
-                        if sheet == .iso, host.controlCapabilities.nativeISO.hop == true {
-                            nativeIsoHopToggle
-                        }
-                        if isEvSheet { facePriorityToggle }
+                        if [.wb, .audio].contains(sheet), !modeTabs.isEmpty { modeBar }
                     }
                 }.disabled(!controlsEnabled)
             }
@@ -431,38 +427,8 @@
 
         @ViewBuilder private var content: some View {
             switch sheet {
-            case .iso:
-                VStack(alignment: .leading, spacing: 12) {
-                    if isIsoAutoTab {
-                        CaptureDrumWheel<Host>(
-                            options: isoAutoDrumLabels, selection: $drumSelection
-                        )
-                        .id(isoAutoDrumLabels)
-                    } else {
-                        commonDrum(.iso, marked: isoMarkedLabels)
-                    }
-                }
-            case .shutter:
-                if isEvSheet {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if host.captureRouting.commonExposureCompensation {
-                            commonDrum(
-                                .exposureCompensation,
-                                editingAllowed: !host.facePriorityExposureEnabled)
-                        } else {
-                            CaptureDrumWheel<Host>(
-                                options: evLabels, selection: $drumSelection,
-                                isInteractive: !host.facePriorityExposureEnabled
-                            )
-                            .id(evLabels)
-                        }
-                    }
-                } else if isAngleSheet {
-                    CaptureDrumWheel<Host>(options: shutterAngleLabels, selection: $drumSelection)
-                        .id(shutterAngleLabels)
-                } else {
-                    commonDrum(.shutter)
-                }
+            case .iso, .shutter, .exposure:
+                exposureCard
             case .wb:
                 if selectedMode == 0 {
                     let awbLocked = host.autoWhiteBalanceLocked
@@ -504,21 +470,101 @@
                         }
                     }
                 }
-            case .exposure:
-                let aeLocked = host.autoExposureLocked
-                choiceDrum(
-                    CaptureLists.exposureLabels(aeLocked: aeLocked),
-                    selected: CaptureLists.exposureSelection(
-                        host.cameraStatus.expoMode, aeLocked: aeLocked)
-                ) { label in
-                    if let mode = ExpoMode.allCases.first(where: { $0.label == label }) {
-                        host.commit(.expoMode(mode), from: .sheet(commonField))
-                    }
-                }
             case .audio:
                 audioBody
             case .resolution, .color, .mode:
                 videoCard
+            }
+        }
+
+        /// Who sets the light: the camera, or the operator with ISO and shutter. The three used to be
+        /// separate menus, and Manual without an ISO left the operator at a dead end.
+        private var exposureCard: some View {
+            let status = host.cameraStatus
+            let manual = status.expoMode == .manual && !host.autoExposureLocked
+            return VStack(alignment: .leading, spacing: 8) {
+                MonitorChoiceRow("LIGHT", CaptureLists.exposureLabels(aeLocked: host.autoExposureLocked),
+                    selected: CaptureLists.exposureSelection(status.expoMode, aeLocked: host.autoExposureLocked),
+                    enabled: canApplyDrum, title: { $0 }
+                ) { label in
+                    guard let mode = ExpoMode.allCases.first(where: { $0.label == label }) else { return }
+                    hapticTick()
+                    if mode == .manual, !host.autoExposureLocked { startManual() }
+                    else { host.commit(.expoMode(mode), from: .sheet(commonField)) }
+                }
+                if manual {
+                    shutterRow(status)
+                    MonitorChoiceRow("ISO", CaptureLists.isoIndices(from: status).filter { $0 != .auto },
+                        selected: status.isoIndex, enabled: canApplyDrum, perLine: 5, title: \.label
+                    ) { iso in
+                        hapticTick()
+                        host.commit(.iso(iso), from: .sheet(commonField))
+                    }
+                } else {
+                    Text(verbatim: "The camera sets the light. Drag the sun to make it lighter or darker.")
+                        .font(MonitorTheme.font(11)).foregroundStyle(MonitorTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if status.expoMode == .auto, isoAutoDrumLabels.count > 1 {
+                        MonitorChoiceRow("ISO", isoAutoDrumLabels,
+                            selected: CaptureLists.isoAutoLabel(from: status, model: connectedBody), enabled: canApplyDrum,
+                            title: { $0 }
+                        ) { label in
+                            guard let limit = CaptureLists.isoLimit(from: label, status: status, model: connectedBody)
+                            else { return }
+                            hapticTick()
+                            host.commit(.isoLimit(limit), from: .sheet(commonField))
+                        }
+                    }
+                }
+            }
+            .task { await host.refreshIsoLimit() }
+        }
+
+        /// The shutter as 1/50 or as an angle, whichever the operator reads.
+        @ViewBuilder private func shutterRow(_ status: CameraStatus) -> some View {
+            if !isPhoto {
+                MonitorChoiceRow("SHOW", [false, true], selected: host.shutterUsesAngle, enabled: canApplyDrum,
+                    title: { $0 ? "Angle" : "Speed 1/50" }
+                ) {
+                    hapticTick()
+                    host.shutterUsesAngle = $0
+                }
+            }
+            if host.shutterUsesAngle, !isPhoto {
+                let angles: [Double] = [45, 90, 180, 270, 360]
+                MonitorChoiceRow("SHUTTER", angles, selected: angles.first { abs($0 - host.shutterAngleDegrees) < 1 },
+                    enabled: canApplyDrum, perLine: 5, title: { "\(Int($0))°" }
+                ) {
+                    hapticTick()
+                    host.commit(.shutterAngle($0), from: .sheet(commonField))
+                }
+            } else {
+                MonitorChoiceRow("SHUTTER",
+                    ManualExposureStart.shutters(available: CaptureLists.shutterDenoms(from: status), current: status.shutterDenom),
+                    selected: status.shutterDenom, enabled: canApplyDrum, perLine: 5, title: { "1/\($0)" }
+                ) {
+                    hapticTick()
+                    host.commit(.shutterDenom($0), from: .sheet(commonField))
+                }
+            }
+        }
+
+        /// Manual starts with the brightness Auto had, so the picture does not jump and the sun
+        /// works at once.
+        private func startManual() {
+            let status = host.cameraStatus
+            let start = ManualExposureStart(iso: status.iso, denom: status.shutterDenom, fps: status.fps,
+                isos: CaptureLists.isoIndices(from: status), denoms: CaptureLists.shutterDenoms(from: status))
+            let field = commonField
+            host.commit(.expoMode(.manual), from: .sheet(field))
+            guard let start else { return }
+            let camera = host.connectedCameraID
+            Task { @MainActor in
+                // The camera takes ISO and shutter once it is in Manual.
+                do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                guard host.connectedCameraID == camera, host.cameraStatus.expoMode == .manual else { return }
+                host.commit(.iso(start.iso), from: .sheet(field))
+                host.commit(.shutterDenom(start.shutterDenom), from: .sheet(field))
             }
         }
 
@@ -698,7 +744,6 @@
         }
 
         private var headerTitle: String {
-            if isEvSheet { return "EXPOSURE (EV)" }
             return sheet.headerLabel
         }
 
@@ -1489,12 +1534,10 @@
     extension CaptureSheet {
         public var headerLabel: String {
             switch self {
-            case .iso: localized("ISO")
-            case .shutter: localized("SHUTTER")
+            case .iso, .shutter, .exposure: "EXPOSURE"
             case .wb: localized("WHITE BALANCE")
             case .focus: localized("FOCUS")
             case .aperture: localized("APERTURE")
-            case .exposure: localized("EXPOSURE MODE")
             case .audio: localized("AUDIO")
             case .mode, .resolution, .color: "VIDEO"
             }

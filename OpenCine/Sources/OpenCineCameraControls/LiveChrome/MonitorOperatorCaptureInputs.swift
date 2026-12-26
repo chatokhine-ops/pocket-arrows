@@ -96,7 +96,7 @@ extension MonitorOperatorCaptureInputs where Key == CaptureSheet, NativeIdentity
         let panel = presented.map { sheet in
             let ev = sheet == .shutter && automatic
             return MonitorOperatorCameraPanel(key: sheet, top: sheet.isTopAnchored, chrome: .content,
-                title: ev ? "EXPOSURE (EV)" : sheet.headerLabel,
+                title: sheet.headerLabel,
                 subtitle: ev ? localized("Compensation") : sheet == .shutter ? host.shutterPanelSubtitle(selection: selection)
                     : sheet == .resolution && status.isPhoto ? localized("Photo") : sheet.subtitle)
         }

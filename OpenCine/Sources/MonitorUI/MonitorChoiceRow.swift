@@ -8,31 +8,33 @@
         private let options: [Value]
         private let selected: Value?
         private let enabled: Bool
+        private let perLine: Int
         private let title: (Value) -> String
         private let select: (Value) -> Void
 
         public init(
-            _ name: String, _ options: [Value], selected: Value?, enabled: Bool,
+            _ name: String, _ options: [Value], selected: Value?, enabled: Bool, perLine: Int? = nil,
             title: @escaping (Value) -> String, select: @escaping (Value) -> Void
         ) {
             self.name = name
             self.options = options
             self.selected = selected
             self.enabled = enabled
+            self.perLine = perLine ?? (options.count > 4 ? 3 : max(1, options.count))
             self.title = title
             self.select = select
         }
 
-        /// Up to four choices share one line; more take lines of three.
+        /// Up to four choices share one line; more take lines of three, short ones of `perLine`.
         private var columns: [GridItem] {
-            Array(repeating: GridItem(.flexible(), spacing: 5), count: options.count > 4 ? 3 : max(1, options.count))
+            Array(repeating: GridItem(.flexible(), spacing: 5), count: perLine)
         }
 
         public var body: some View {
             HStack(alignment: .top, spacing: 5) {
                 Text(verbatim: name).font(MonitorTheme.font(10, weight: .bold))
                     .foregroundStyle(MonitorTheme.secondary)
-                    .frame(width: 44, height: 36, alignment: .leading)
+                    .lineLimit(1).minimumScaleFactor(0.7).frame(width: 48, height: 36, alignment: .leading)
                 LazyVGrid(columns: columns, spacing: 5) {
                     ForEach(options, id: \.self) { option in key(option) }
                 }
