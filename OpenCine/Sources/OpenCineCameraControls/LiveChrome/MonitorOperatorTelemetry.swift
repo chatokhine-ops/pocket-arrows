@@ -20,6 +20,24 @@ public struct MonitorOperatorLinkGauge<Palette: LiveChromePalette>: View {
     }
 }
 
+/// The link's strength as rising steps: white for what is there, dim for what is missing.
+struct MonitorSignalSteps: View {
+    let filled: Int
+    var count = 4
+    var height: CGFloat = 13
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 1.5) {
+            ForEach(0..<count, id: \.self) { step in
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(Color.white.opacity(step < filled ? 1 : 0.3))
+                    .frame(width: 3, height: height * CGFloat(step + 1) / CGFloat(count))
+            }
+        }
+        .frame(height: height, alignment: .bottom)
+        .fixedSize()
+    }
+}
+
 /// Reported power and delivery facts share one renderer: the phone's own battery, then the
 /// camera's when the source reports one. Coarse camera gauges retain their declared scale;
 /// a missing measurement never becomes a zero-percent battery.
@@ -52,16 +70,32 @@ struct MonitorOperatorTelemetry<Palette: LiveChromePalette>: View {
             : AnyLayout(VStackLayout(alignment: .leading, spacing: resolvedMetrics.stackSpacing))
         axis {
             if showsLink, fps != nil || signalBars != nil {
-                Button { showsFPS.toggle() } label: {
-                    Self.gauge(icon: showsFPS ? .gauge : .signal,
-                        value: MonitorTelemetryValues.linkValue(fps: fps, signalBars: signalBars, showsRate: showsFPS),
-                        bars: signalBars ?? 0, color: MonitorTheme.accent, metrics: resolvedMetrics)
+                let word = MonitorTelemetryValues.linkValue(fps: fps, signalBars: signalBars, showsRate: showsFPS)
+                if horizontal, !showsPower, word == nil {
+                    // Upright, beside the time left on the card: the steps alone, in the least room.
+                    MonitorSignalSteps(filled: signalBars ?? 0, height: 13)
+                        .monitorReadoutShadow()
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(linkLabel)
+                        .accessibilityIdentifier("monitor.telemetry.signal")
+                } else {
+                    Button { showsFPS.toggle() } label: {
+                        if let word {
+                            Self.gauge(icon: .signal, value: word, bars: 0, color: MonitorTheme.accent,
+                                metrics: resolvedMetrics)
+                        } else {
+                            MonitorTelemetryPill(width: resolvedMetrics.pillWidth, height: resolvedMetrics.pillHeight) {
+                                MonitorSignalSteps(filled: signalBars ?? 0, height: resolvedMetrics.iconSize + 1)
+                            }
+                            .monitorGlass(in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                    // The landscape layout spaces the gauges for exactly this padded target.
+                    .buttonStyle(MonitorTapTargetButtonStyle(minSize: FieldMonitorLayout.minimumTapTarget))
+                    .accessibilityLabel(linkLabel)
+                    .accessibilityHint(showsFPS ? localized("Shows signal strength") : localized("Shows feed frame rate"))
+                    .accessibilityIdentifier("monitor.telemetry.signal")
                 }
-                // The landscape layout spaces the gauges for exactly this padded target.
-                .buttonStyle(MonitorTapTargetButtonStyle(minSize: FieldMonitorLayout.minimumTapTarget))
-                .accessibilityLabel(linkLabel)
-                .accessibilityHint(showsFPS ? localized("Shows signal strength") : localized("Shows feed frame rate"))
-                .accessibilityIdentifier("monitor.telemetry.signal")
             }
             if showsPower {
                 if showsDevice { powerGauge(phone) }
