@@ -195,6 +195,16 @@ public enum CamerasMapping {
         return attempt.prompt?.text ?? progress.note ?? step ?? localized("Connecting…")
     }
 
+    /// The saved camera connected most recently.
+    @MainActor public static func lastUsed(_ model: CamerasModel) -> SavedCamera? {
+        model.saved.filter { $0.lastConnected != nil }
+            .max { ($0.lastConnected ?? .distantPast) < ($1.lastConnected ?? .distantPast) }
+    }
+
+    @MainActor public static func isNearby(_ camera: SavedCamera, in model: CamerasModel) -> Bool {
+        sighting(of: camera, in: model) != nil
+    }
+
     static func matches(_ sighting: CamerasModel.Sighting, _ camera: SavedCamera) -> Bool {
         sighting.integration == camera.integration
             && (sighting.camera.savedID == camera.id || sighting.camera.id == camera.id)

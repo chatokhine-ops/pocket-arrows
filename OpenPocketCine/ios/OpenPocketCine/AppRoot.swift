@@ -1145,6 +1145,20 @@ struct LinkExperience: View {
     @State private var showMultiview = false
     @State private var cameraMonitor = CameraMonitorPresence()
     @State private var reviewAddSetup: SavedCamera?
+    /// One connection by itself per opening of the app: after Disconnect, Cancel or a failure the
+    /// Connect button decides.
+    @State private var connectsOnOpening = true
+
+    /// The camera used last connects without a tap as soon as Bluetooth sees it.
+    private func connectOnOpening() {
+        let cameras = model.cameras
+        guard connectsOnOpening, scenePhase == .active, model.shell.cover == nil, !showMultiview,
+            cameras.connected == nil, cameras.attempts.isEmpty, !cameras.pairing,
+            let last = CamerasMapping.lastUsed(cameras), CamerasMapping.isNearby(last, in: cameras) else { return }
+        connectsOnOpening = false
+        ControlLiveLog.line("connect: by itself on opening")
+        cameras.connect(last)
+    }
 
     private struct CameraMonitorInputs: Equatable {
         var active: Bool
@@ -1265,7 +1279,13 @@ struct LinkExperience: View {
             if phase == .openingDatalink { LocalVPNNotice.app.noteIfActive() }
         }
         .keepsCameraLinkInBackground(live: model.isLive)
+        .onChange(of: model.cameras.nearby.map(\.id), initial: true) { _, _ in connectOnOpening() }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .active { connectOnOpening() }
+            // Opening Mimono again counts as a new start, but not coming back from the "Join?" question.
+            if phase == .background, model.cameras.attempts.isEmpty, model.cameras.connected == nil {
+                connectsOnOpening = true
+            }
             if phase == .background { model.session.noteSceneEnteredBackground() }
             guard phase == .active else { return }
             // Back from Settings: offer Connect again rather than guessing the hotspot is on.
