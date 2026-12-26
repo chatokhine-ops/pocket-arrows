@@ -80,6 +80,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 3. TINT does nothing on the Pocket 3: any choice, +40 too, returns to -2 and the picture does not change. The row is taken away for the Pocket 3 (written, not built yet).
 4. Row names in the cards (CHANNEL, WIND, DIRECTION) had different sizes, the long ones were shrunk. Written, not built yet: one size for all.
 5. Under the lock the sun did not answer to a long press: the screen refused every touch on the motion controls. Written, not built yet: each control keeps its own lock, the sun gets its long press.
-6. The link dropped once in the 1.5.2 test (26 Dec 2026) and came back by itself. Cause unknown, waiting for the log.
+6. The link (log of 26 Dec 2026, 14:04): the camera went on sending picture and telemetry but took none of our commands from 14:04:02, stopped the picture at 14:04:08, and the session renewed beside the old TCP 7001 was deaf from its first command; the next one, with a new TCP, worked. Probable cause: one command lost on the way, never sent again, holds up all later ones (group 2 of the telemetry is the camera's count of our commands; it never lags otherwise). 1.5.3: lost commands are sent again unchanged (`CommandResend`), TCP 7001 is renewed after a deaf session, log lines `link:` and `TCP 7001 ended`. To be proved by the next log.
+7. After saving a file from Mimono the link dropped, and then it hung on Connecting. Not in that log; next log needed.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
 Photo confirmed ("Photo taken").

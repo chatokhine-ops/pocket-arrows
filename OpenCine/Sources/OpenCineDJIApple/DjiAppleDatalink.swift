@@ -63,6 +63,8 @@
         /// `conn.send` interleaved with this pump starved window ACK.
         private static let qKey = DispatchSpecificKey<UInt8>()
         private var conn: NWConnection?
+        /// The last session ended with commands the camera did not take.
+        private var commandsStuck = false
         private var pokeConn: NWConnection?  // kept open for the session; Mimo does not RST 7001
         private var ackTimer: DispatchSourceTimer?
         private var pathMonitor: NWPathMonitor?
@@ -164,6 +166,8 @@
             var extraCursor: UInt16 = 0
             var sawExtra = false
             var lastAckedDataLogAt: TimeInterval = 0
+            var resend = CommandResend()
+            var stuckLogged = false
             var gimbalAxis0: UInt16 = GimbalStick.center
             var gimbalAxis1: UInt16 = GimbalStick.center
             var nativeTargetStream = GimbalNativeTargetStream()
@@ -455,10 +459,15 @@
                 journal("datalink: TCP 7001 poke skipped (model)")
                 return
             }
-            if isTcpPokeReady {
+            // After a camera that took no commands the old connection is not kept: on 26 Dec 2026 a
+            // session negotiated beside it was deaf from its first command, the next one, with a
+            // new connection, was not.
+            if isTcpPokeReady, !commandsStuck {
                 journal("datalink: TCP 7001 poke already ready")
                 return
             }
+            if commandsStuck { journal("datalink: TCP 7001 poke renewed, the camera took no commands") }
+            commandsStuck = false
             pokeConn?.cancel()
             pokeConn = nil
             do {
@@ -915,6 +924,7 @@
                         payloadLen: routing.count + duml.count, sessionId: w.sessionId,
                         seq: w.udpSeq)
                     + routing + duml
+                w.resend.note(seq: w.udpSeq, bytes: bytes, now: ProcessInfo.processInfo.systemUptime)
                 w.udpSeq &+= 8
                 return (conn, bytes, frame.seq)
             }
@@ -1122,6 +1132,8 @@
             lastRebuildAt = Date()
             defer { rebuilding = false }
             host.journal("datalink: renegotiating UDP endpoint (\(reason))")
+            let now = ProcessInfo.processInfo.systemUptime
+            if wire.withLock({ $0.stuckLogged || $0.resend.isStuck(now: now) }) { commandsStuck = true }
             // Do not send old-session ACKs while open resets its handshake state.
             ackTimer?.cancel()
             ackTimer = nil
@@ -1256,6 +1268,7 @@
                     DumlTransport.transportHeader(
                         pktType: 0x05, payloadLen: routing.count + duml.count,
                         sessionId: w.sessionId, seq: w.udpSeq) + routing + duml
+                w.resend.note(seq: w.udpSeq, bytes: out, now: ProcessInfo.processInfo.systemUptime)
                 w.udpSeq &+= 8
                 return (seq, out)
             }
@@ -1387,6 +1400,7 @@
                 self?.sendWindowAck()
                 self?.tickSelfieFlipGET()
                 self?.tickGimbalStick()
+                self?.tickResend()
                 self?.tickNativeTarget()
                 self?.logDeliveryHealth()
             }
@@ -1494,6 +1508,7 @@
                     DumlTransport.transportHeader(
                         pktType: 0x05, payloadLen: routing.count + duml.count,
                         sessionId: w.sessionId, seq: w.udpSeq) + routing + duml
+                w.resend.note(seq: w.udpSeq, bytes: pkt, now: ProcessInfo.processInfo.systemUptime)
                 w.udpSeq &+= 8
                 return .send(conn, pkt, seq)
             }
@@ -1555,12 +1570,28 @@
                     DumlTransport.transportHeader(
                         pktType: 0x05, payloadLen: routing.count + duml.count,
                         sessionId: w.sessionId, seq: w.udpSeq) + routing + duml
+                w.resend.note(seq: w.udpSeq, bytes: packet, now: ProcessInfo.processInfo.systemUptime)
                 w.udpSeq &+= 8
                 return (conn, packet)
             }
             guard let (conn, bytes) = packet, case .ready = conn.state else { return }
             conn.send(content: Data(bytes), completion: .idempotent)
             wire.withLock { $0.nativeWrites += 1 }
+        }
+
+        /// Sends a lost command again before the camera stops listening.
+        nonisolated private func tickResend() {
+            let now = ProcessInfo.processInfo.systemUptime
+            let (conn, packets, waiting, repeats, stuck) = wire.withLock { w -> (NWConnection?, [[UInt8]], Int, Int, Bool) in
+                let packets = w.resend.due(now: now)
+                let stuck = w.resend.isStuck(now: now) && !w.stuckLogged
+                if stuck { w.stuckLogged = true }
+                return (w.conn, packets, w.resend.waiting, w.resend.repeats, stuck)
+            }
+            if stuck { host.journal("link: the camera takes no commands, waiting=\(waiting)") }
+            guard !packets.isEmpty, let conn, case .ready = conn.state else { return }
+            for packet in packets { conn.send(content: Data(packet), completion: .idempotent) }
+            host.journal("link: command lost, sent again=\(packets.count) waiting=\(waiting) try=\(repeats)")
         }
 
         /// Stick notify on the ACK queue. MainActor `sendUntracked` shared the
@@ -1603,6 +1634,7 @@
                     DumlTransport.transportHeader(
                         pktType: 0x05, payloadLen: routing.count + duml.count,
                         sessionId: w.sessionId, seq: w.udpSeq) + routing + duml
+                w.resend.note(seq: w.udpSeq, bytes: pkt, now: ProcessInfo.processInfo.systemUptime)
                 w.udpSeq &+= 8
                 return .send(conn, pkt)
             }
@@ -1660,6 +1692,8 @@
                 $0.extraCursor = 0
                 $0.sawExtra = false
                 $0.lastAckedDataLogAt = 0
+                $0.resend = CommandResend()
+                $0.stuckLogged = false
             }
         }
 
@@ -1676,6 +1710,9 @@
                 w.sawAckedData = advanced.hasAckedData
                 w.extraCursor = advanced.extra
                 w.sawExtra = advanced.hasExtra
+                if bytes.count >= 34, bytes[6] == DumlTransport.PktType.telemetry.rawValue, advanced.hasExtra {
+                    w.resend.reported(cursor: advanced.extra, now: ProcessInfo.processInfo.systemUptime)
+                }
                 let now = CFAbsoluteTimeGetCurrent()
                 let logIt =
                     advanced.ackedData != prev
@@ -2234,7 +2271,8 @@
             try await Task.sleep(for: .milliseconds(400))
             switch tcp.state {
             case .ready:
-                Self.drain(tcp)
+                let host = host
+                Self.drain(tcp) { host.journal("datalink: TCP 7001 ended (\($0))") }
                 return
             case .failed(let e): throw e
             default: throw DatalinkError.notReady
@@ -2244,11 +2282,14 @@
         /// The camera writes 0x21/0x06 frames to 7001 about 3 times a second for
         /// the whole session. Mimo reads them; leaving them unread fills the
         /// receive window on long takes. The content is not used.
-        nonisolated private static func drain(_ tcp: NWConnection) {
+        nonisolated private static func drain(_ tcp: NWConnection, ended: @escaping @Sendable (String) -> Void) {
             tcp.receive(minimumIncompleteLength: 1, maximumLength: 65_536) {
                 _, _, complete, error in
-                guard !complete, error == nil else { return }
-                drain(tcp)
+                guard !complete, error == nil else {
+                    ended(error?.localizedDescription ?? "closed by the camera")
+                    return
+                }
+                drain(tcp, ended: ended)
             }
         }
 
