@@ -45,6 +45,6 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 4. White balance (agreed with the operator). Auto shows the Kelvin the camera chose. AWB Lock stays and must hold exactly the colour of Auto. Custom opens with the values in force, automatic or locked, so the picture does not jump.
    Measured on the camera, same light: the lock set 4000 K and the white turned blue; 4500 K was still blue; 5000 K looked like Auto. So the Kelvin read from Auto (byte @5 of `cam_image_effect`) is about 1000 K low here. Tint is live in Auto (+9, later +8, untouched) and is carried over. One light only, by eye: log the raw bytes, and let the lock compare the picture's red to blue before and after and correct the Kelvin.
 5. The wake-up fault (1) also happens after a visit to another app.
-6. AUDIO: take Spatial away for the Pocket 3; DJI offers spatial recording on the Pocket 4 only.
+6. AUDIO: Spatial shows only when the connected camera can record it (agreed with the operator): not on the Pocket 3; keep it for the Pocket 4 family and any other model that has it.
 
 Still to check: the AUDIO and GIMBAL cards, video export, the Hotspot set-up.
