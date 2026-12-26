@@ -63,5 +63,6 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
    The message was "camera rejected that value" (EE, bad parameter), not "wrong state" (D9): see from the log whether the mode SET (`E1 05`) or the shutter is refused.
 15. REC feels slow: about 1 s to start, 1 to 3 s to stop. The command leaves when the finger lifts; the lamp changes only when the camera confirms. Show the press at once (lamp reacts and blinks until confirmed, never claims a recording that is not there), measure command to confirmation in the log, and remove what the app itself adds.
 16. In Photo the key at the top right reads MODE. It must read PHOTO and still open the card (`MonitorOperatorVocabularySurface.status`, `LiveStatusChrome`: the `photo ? "MODE"` value). Photo at 14: the mode SET works on the camera, the shutter itself is refused.
+   The same for every mode: after Hyperlapse, Low Light or Timelapse the operator upright sees only NORMAL (the colour) and takes it for the mode. The mode caption always shows the mode in force, first, in both orientations. Offered: show the colour only when it is not Normal.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
