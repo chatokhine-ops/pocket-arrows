@@ -25,6 +25,8 @@
         private let device: any MonitorAudioDevice
         private var beforeVoice: Configuration?
         private var shutterActive = false
+        /// `MonitorBackgroundKeeper` plays: nobody gives the shared session back meanwhile.
+        static var heldOpen = false
 
         init(device: any MonitorAudioDevice = AVAudioSession.sharedInstance()) {
             self.device = device
@@ -50,7 +52,7 @@
         func stopShutter() throws {
             guard shutterActive else { return }
             shutterActive = false
-            if ownsPlayback { try device.setActive(false, options: .notifyOthersOnDeactivation) }
+            if ownsPlayback, !Self.heldOpen { try device.setActive(false, options: .notifyOthersOnDeactivation) }
         }
 
         func startVoice() throws {

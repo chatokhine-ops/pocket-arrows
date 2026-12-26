@@ -43,6 +43,10 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>GCSupportsControllerUserInteraction</key>
 	<true/>
 	<key>NSMotionUsageDescription</key>

@@ -1264,6 +1264,7 @@ struct LinkExperience: View {
         .onChange(of: model.session.phase) { _, phase in
             if phase == .openingDatalink { LocalVPNNotice.app.noteIfActive() }
         }
+        .keepsCameraLinkInBackground(live: model.isLive)
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             // Back from Settings: offer Connect again rather than guessing the hotspot is on.
