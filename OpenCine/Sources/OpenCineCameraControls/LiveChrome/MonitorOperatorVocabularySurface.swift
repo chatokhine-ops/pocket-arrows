@@ -198,7 +198,7 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
         // The one shared storage cycle (A5-11): free space, percentage, then estimated time.
         // It starts with the time left, which is what a concert needs; a tap goes on to the space.
         var storageForms = StorageReadoutCycle.forms(host.control.snapshot?.storage, photo: photo)
-        if let time = host.control.snapshot?.storage?.recordingTimeLabel, let index = storageForms.lastIndex(of: time), index > 0 {
+        if let time = host.control.snapshot?.storage.recordingTimeLabel, let index = storageForms.lastIndex(of: time), index > 0 {
             storageForms.insert(storageForms.remove(at: index), at: 0)
         }
         let storageText = storageForms[0]
