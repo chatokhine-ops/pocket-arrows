@@ -602,6 +602,7 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
     private var exposed: Bool { !covered && current(identity) }
     private var presentationAdmitted: Bool { exposed && !locked && editing == nil && session.interactive }
     private var admitted: Bool { presentationAdmitted && !readOnly }
+    private var admittedUnderLock: Bool { exposed && editing == nil && session.interactive && !readOnly }
     private var transient: Bool {
         panel != nil || captureState.preview != nil || assist.configureTool != nil || referenceOptions
     }
@@ -1213,7 +1214,8 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
                 showsStatus: mounts(.statusBar))
             // A desktop window: the take across the picture's top, where a phone shows it.
             if desktop { desktopTake }
-            if let motion = cameraViews.motion { motion.controls.allowsHitTesting(admitted && !transient) }
+            // The lock is each control's own: the sun still answers to a long press under it.
+            if let motion = cameraViews.motion { motion.controls.allowsHitTesting(admittedUnderLock && !transient) }
             if command, let dashboard = cameraViews.dashboard {
                 let frame = MonitorCommandDashboardLayout.frame(layout: layout,
                     minimumTop: usesCompactTelemetry ? Double(compactTelemetryMinimumStatusTop) : 0)

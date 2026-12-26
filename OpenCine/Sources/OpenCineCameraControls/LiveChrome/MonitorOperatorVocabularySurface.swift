@@ -368,7 +368,7 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
                 width: panel.width, height: panel.height), viewport: a.layout.viewport) { handle in
                 LiveMoveSpeedPanel<Host, Host.Palette>(host: host, tall: upright, enabled: drives, showsZoom: a.source.zoom == true, handle: handle)
             }
-                .id("live-speed-panel-\(a.layout.viewport.height > a.layout.viewport.width)")
+                .id("live-speed-panel-\(a.layout.viewport.height > a.layout.viewport.width)").allowsHitTesting(!a.locked)
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
@@ -380,7 +380,7 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
             MovablePanel(name: upright ? "positions-upright" : "positions", base: strip, viewport: a.layout.viewport) { handle in
                 LiveGimbalPresets<Host, Host.Palette>(host: host, enabled: drives, handle: handle)
             }
-                .id("live-positions-\(upright)")
+                .id("live-positions-\(upright)").allowsHitTesting(!a.locked)
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)
                 .accessibilityHidden(a.capturePresented || !a.visible || interaction.zoomMounted).zIndex(3)
@@ -391,7 +391,7 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
                 LiveGimbalArrows<Host, Host.Palette>(host: host, enabled: drives, side: side, handle: handle)
                     .chromeEditable(.gimbalStick, editing: a.editing, in: Host.self)
             }
-                .id("live-gimbal-arrows-\(a.layout.viewport.height > a.layout.viewport.width)")
+                .id("live-gimbal-arrows-\(a.layout.viewport.height > a.layout.viewport.width)").allowsHitTesting(!a.locked)
                 .transaction(value: a.orientation) { $0.animation = nil }
                 .opacity(a.capturePresented ? 0 : 1)
                 .monitorHiddenWhileZoom(interaction.zoomVisible)

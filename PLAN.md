@@ -79,5 +79,7 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 2. White balance in a second light (Auto 2900 K, tint -2). The operator: AWB Lock gives the true color, keep it as it is; AUTO is the wrong one, it looks slightly pink. Checked 26 Dec 2026: Auto chosen on the camera's own screen is just as pink, so it is the camera's Auto and not our command. Nothing to change in Auto; AWB Lock is the way to the true color.
 3. TINT does nothing on the Pocket 3: any choice, +40 too, returns to -2 and the picture does not change. The row is taken away for the Pocket 3 (written, not built yet).
 4. Row names in the cards (CHANNEL, WIND, DIRECTION) had different sizes, the long ones were shrunk. Written, not built yet: one size for all.
+5. Under the lock the sun did not answer to a long press: the screen refused every touch on the motion controls. Written, not built yet: each control keeps its own lock, the sun gets its long press.
+6. The link dropped once in the 1.5.2 test (26 Dec 2026) and came back by itself. Cause unknown, waiting for the log.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.
 Photo confirmed ("Photo taken").
