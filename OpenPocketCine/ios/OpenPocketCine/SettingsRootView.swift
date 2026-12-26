@@ -30,8 +30,7 @@ struct SettingsRootView: View {
             library: model.session.mediaLibrary, operatorSession: model.operatorSession,
             configuration: configuration
                 .withInterfaceLayout(nil, resetPositions: { MovablePanels.resetPlaces() })
-                .concertOnly()
-                .withCameraSounds(model.isLive ? model.session.cameraSounds : nil))
+                .concertOnly())
         .allowsHitTesting(!model.assist.teleprompterSettingsPresented)
         .accessibilityHidden(model.assist.teleprompterSettingsPresented)
         .overlay {

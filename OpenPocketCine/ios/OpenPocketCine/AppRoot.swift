@@ -1266,6 +1266,7 @@ struct LinkExperience: View {
         }
         .keepsCameraLinkInBackground(live: model.isLive)
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.session.noteSceneEnteredBackground() }
             guard phase == .active else { return }
             // Back from Settings: offer Connect again rather than guessing the hotspot is on.
             model.hotspotQuestion?.reaskOnReturn = false

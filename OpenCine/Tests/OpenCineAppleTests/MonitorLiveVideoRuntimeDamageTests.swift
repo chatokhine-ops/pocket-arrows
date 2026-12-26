@@ -167,6 +167,66 @@
             #expect(runtime.canReleaseIDRHold)
         }
 
+        /// The app leaves the screen: iOS ends the native session and the camera sends no new
+        /// keyframe. The pictures kept since the last one bring the live view back.
+        @Test func keptPicturesRestoreTheLiveViewAfterTheBackground() async throws {
+            let gop = try SyntheticHevcGOP.encode()
+            let runtime = try await establishedRuntime(gop)
+            defer { runtime.close() }
+            let source = runtime.sourceToken
+            #expect(runtime.keepsPicture)
+            #expect(runtime.pauseForBackground())
+            // Off the screen: kept, not decoded.
+            let submitted = runtime.nativeDecodeTotals.submitted
+            for index in 4...9 { #expect(!runtime.decode(accessUnit: annexB(gop.pictures[index]), source: source)) }
+            #expect(runtime.nativeDecodeTotals.submitted == submitted && runtime.keepsPicture)
+            let presented = runtime.sourcePresentations
+            #expect(runtime.resumeFromBackground())
+            // A picture that arrives during the replay waits for its turn.
+            #expect(!runtime.decode(accessUnit: annexB(gop.pictures[10]), source: source))
+            try await waitUntil { !runtime.isReplaying && runtime.sourcePresentations > presented }
+            #expect(runtime.decoderErrors == 0 && !runtime.referenceRecoveryNeeded && !runtime.awaitingIDR)
+            let output = runtime.nativeDecodeTotals.output
+            #expect(runtime.decode(accessUnit: annexB(gop.pictures[11]), source: source))
+            try await waitUntil { runtime.nativeDecodeTotals.output > output }
+            #expect(runtime.decoderErrors == 0)
+        }
+
+        /// A gap in the kept pictures cannot be replayed: only a new keyframe helps then.
+        @Test func aGapLeavesNothingToReplayUntilTheNextKeyframe() async throws {
+            let gop = try SyntheticHevcGOP.encode()
+            let runtime = try await establishedRuntime(gop)
+            defer { runtime.close() }
+            #expect(runtime.pauseForBackground())
+            runtime.noteCompressedDiscontinuity()
+            #expect(!runtime.keepsPicture)
+            #expect(!runtime.resumeFromBackground())
+            #expect(runtime.awaitingIDR && runtime.referenceRecoveryNeeded)
+            let output = runtime.nativeDecodeTotals.output
+            try feed(gop, through: 3, to: runtime)
+            try await waitUntil { runtime.nativeDecodeTotals.output >= output + 4 }
+        }
+
+        /// The keyframe of a session renewed off the screen starts a new record.
+        @Test func aKeyframeOffTheScreenIsKeptAndReplayed() async throws {
+            let gop = try SyntheticHevcGOP.encode()
+            let runtime = try await establishedRuntime(gop)
+            defer { runtime.close() }
+            let source = runtime.sourceToken
+            #expect(runtime.pauseForBackground())
+            runtime.flushForRecovery()
+            #expect(!runtime.keepsPicture)
+            #expect(!runtime.decode(accessUnit: annexB(gop.pictures[5]), source: source))
+            #expect(!runtime.keepsPicture)
+            #expect(!runtime.decode(accessUnit: annexB([gop.vps, gop.sps, gop.pps] + gop.pictures[0]), source: source))
+            #expect(runtime.keepsPicture)
+            for index in 1...3 { #expect(!runtime.decode(accessUnit: annexB(gop.pictures[index]), source: source)) }
+            let presented = runtime.sourcePresentations
+            #expect(runtime.resumeFromBackground())
+            try await waitUntil { !runtime.isReplaying && runtime.sourcePresentations > presented }
+            #expect(runtime.decoderErrors == 0)
+        }
+
         /// Pictures 0 to 3 decoded natively through the VT path the apps use for assists.
         private func establishedRuntime(_ gop: SyntheticHevcGOP) async throws
             -> MonitorLiveVideoRuntime

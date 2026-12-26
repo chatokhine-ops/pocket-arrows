@@ -410,7 +410,7 @@ public enum AudioDspBlob {
         case .off:
             return patch(blob, byte2: WindNoiseReduction.off.rawValue)
         case .on:
-            if let dir = directional(from: blob.count > 2 ? blob[2] : 0) {
+            if let raw = blob.count > 2 ? blob[2] : nil, raw & 0xE0 != 0, let dir = directional(from: raw) {
                 return patch(blob, byte2: dir.rawValue)
             }
             return patch(blob, byte2: WindNoiseReduction.on.rawValue)
@@ -426,23 +426,17 @@ public enum AudioDspBlob {
         return AudioDspAt2(raw: blob[2])
     }
 
-    /// Wind off is only `18`. Every captured directional byte includes wind-on.
+    /// Wind-on is bit 1: every captured byte with wind on carries it, the captured off (`18`)
+    /// does not. A Pocket 3 also reports bytes with a direction and wind off.
     public static func wind(from raw: UInt8) -> WindNoiseReduction? {
-        switch raw {
-        case WindNoiseReduction.off.rawValue:
-            return .off
-        case WindNoiseReduction.on.rawValue,
-            DirectionalAudio.all.rawValue,
-            DirectionalAudio.front.rawValue,
-            DirectionalAudio.frontAndBack.rawValue:
-            return .on
-        default:
-            return nil
-        }
+        raw & 0x02 == 0 ? .off : .on
     }
 
+    /// The direction is the top three bits, whatever the wind bit says. Without any, the camera
+    /// records from all sides, as it does with its Pro mode off.
     public static func directional(from raw: UInt8) -> DirectionalAudio? {
-        DirectionalAudio(rawValue: raw)
+        if raw & 0xE0 == 0 { return .all }
+        return DirectionalAudio.allCases.first { $0.rawValue & 0xE0 == raw & 0xE0 }
     }
 
     public static func applyByte2(_ raw: UInt8, to status: inout CameraStatus) {

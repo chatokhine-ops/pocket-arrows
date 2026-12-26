@@ -552,8 +552,6 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
     /// The connected camera's exposure and white balance presets, first on the Controls tab.
     private(set) var cameraPresets: CameraSettingsPresetsModel?
     private(set) var voiceControl: MonitorVoicePreferences?
-    /// The camera's own sounds, before the safety card on the Controls tab.
-    private(set) var cameraSounds: CameraSoundControl?
     private var hiddenTabs: Set<MonitorSettingsTab> = []
     private var hiddenRows: Set<MonitorSettingsRow> = []
     /// Live streaming, last on the Sharing tab.
@@ -585,13 +583,6 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
         copy.hiddenTabs = [.assist, .sharing]
         copy.hiddenRows = [.linkHealth, .linkSpeed, .processing, .cameraPresets, .voiceControl, .gyro, .teleprompter,
             .gimbal, .joystick, .controller, .monitorPresets, .hdrPanel, .gyroLogs, .account, .rawVideo, .language]
-        return copy
-    }
-
-    /// This configuration with the Controls tab's camera sounds card (`nil` leaves it out).
-    public func withCameraSounds(_ sounds: CameraSoundControl?) -> Self {
-        var copy = self
-        copy.cameraSounds = sounds
         return copy
     }
 

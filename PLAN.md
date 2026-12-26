@@ -35,7 +35,7 @@ Camera sounds from the phone (wanted 2026-12-26, waits for the command):
 - One "Camera sounds" switch in the camera settings. No command is known for the Pocket 3; capture it
   from Mimo together with power off, if Mimo has them.
 
-## Next build: findings of the 1.5.1 test on the camera (26 Dec 2026)
+## Findings of the 1.5.1 test on the camera (26 Dec 2026), all taken into 1.5.2
 
 Confirmed on the camera: positions, tools not overlapping upright, zoom hold and double tap, Manual exposure with the sun, double tap on an arrow, Resume Frame.
 
@@ -44,6 +44,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 3. SOUND: the camera answers 20 of the parameters 0 to 0xFF and none of them follows Sounds (Low / Mute / Low). Remove the row.
 4. White balance (agreed with the operator). Auto shows the Kelvin the camera chose. AWB Lock stays and must hold exactly the colour of Auto. Custom opens with the values in force, automatic or locked, so the picture does not jump.
    Measured on the camera, same light: the lock set 4000 K and the white turned blue; 4500 K was still blue; 5000 K looked like Auto. So the Kelvin read from Auto (byte @5 of `cam_image_effect`) is about 1000 K low here. Tint is live in Auto (+9, later +8, untouched) and is carried over. One light only, by eye: log the raw bytes, and let the lock compare the picture's red to blue before and after and correct the Kelvin.
+   How 1.5.2 does it: the Pocket 3 sends one keyframe per session, about 4 s after a new handshake that itself takes about 4 s. Off the screen the app renews the session out of sight, keeps the compressed pictures since that keyframe (95 s, then a new session), and replays them on the way back.
 5. The wake-up fault (1) also happens after a visit to another app.
 6. AUDIO: Spatial shows only when the connected camera can record it (agreed with the operator): not on the Pocket 3; keep it for the Pocket 4 family and any other model that has it.
 7. AUDIO: neither Off nor On is lit for WIND. The camera's byte @2 of the audio settings is a value the app does not know, and it then shows nothing. All known On values carry bit 0x02 and Off (18) does not: read that bit, log the raw byte. Write only values seen from a camera.
@@ -60,6 +61,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
    Lock for this build: it goes on blocking everything as the operator leaned to, apart from DISP and the sun after a long press.
 14. PHOTO: with MODE on Photo the key takes no picture (reported by the operator). The code sends `0x02/0x01` `01` as intended for the Pocket 3; a log of one attempt is needed.
    Power off: on 26 Dec 2026 the operator agreed to a trial of the hibernate command `53/10` `01 00 00 00` on the terms above.
+   A later log shows a photo taken (E1 05 acknowledged, then 02/01 01 acknowledged with 00): it works, but nothing on the screen said so. 1.5.2 says "Photo taken". The refusal below did not come again.
    The message was "camera rejected that value" (EE, bad parameter), not "wrong state" (D9): see from the log whether the mode SET (`E1 05`) or the shutter is refused.
 15. REC feels slow: about 1 s to start, 1 to 3 s to stop. The command leaves when the finger lifts; the lamp changes only when the camera confirms. Show the press at once (lamp reacts and blinks until confirmed, never claims a recording that is not there), measure command to confirmation in the log, and remove what the app itself adds.
 16. In Photo the key at the top right reads MODE. It must read PHOTO and still open the card (`MonitorOperatorVocabularySurface.status`, `LiveStatusChrome`: the `photo ? "MODE"` value). Photo at 14: the mode SET works on the camera, the shutter itself is refused.

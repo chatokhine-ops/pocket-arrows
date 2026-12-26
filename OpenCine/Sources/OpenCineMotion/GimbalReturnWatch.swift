@@ -1,7 +1,8 @@
 import Foundation
 
-/// Remembers where the camera pointed before the link was lost. When it comes back pointing
-/// somewhere else (a restarted Pocket centers its gimbal), it offers the old framing.
+/// Remembers where the camera pointed before the link was lost. A restarted Pocket comes back with
+/// its gimbal centered: then it offers the old framing. A camera that points anywhere else was
+/// moved by its operator and stays there.
 public struct GimbalReturnWatch: Equatable, Sendable {
     /// A pause without a position longer than this is a lost link.
     static let gap = 2.0
@@ -11,6 +12,8 @@ public struct GimbalReturnWatch: Equatable, Sendable {
     static let memory = 600.0
     static let offerLife = 120.0
     static let difference = 4.0
+    /// A restarted gimbal rests this close to the middle of both axes.
+    static let centered = 3.0
 
     public private(set) var offer: GimbalPreset?
     private var last: GimbalPreset?
@@ -29,7 +32,9 @@ public struct GimbalReturnWatch: Equatable, Sendable {
             let back = backAt ?? now
             backAt = back
             guard now - back >= Self.settle, let old = last else { return }
-            if abs(old.yaw - live.yawDeg) > Self.difference || abs(old.pitch - live.pitchDeg) > Self.difference {
+            let rests = abs(live.yawDeg) < Self.centered && abs(live.pitchDeg) < Self.centered
+            let moved = abs(old.yaw - live.yawDeg) > Self.difference || abs(old.pitch - live.pitchDeg) > Self.difference
+            if rests, moved {
                 offer = old
                 offeredAt = now
             }

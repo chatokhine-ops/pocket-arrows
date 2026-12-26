@@ -470,8 +470,14 @@
                     } else if label == WhiteBalanceMode.auto.label {
                         host.commit(.whiteBalanceAuto, from: .sheet(commonField))
                     } else {
-                        host.commit(.whiteBalanceCustom(kelvin: currentKelvin, tint: currentTint), from: .sheet(commonField))
+                        // It opens with the value in force, so the picture does not jump.
+                        let automatic = host.displayStatus.whiteBalance?.mode == .auto ? host.autoWhiteBalanceReadout : nil
+                        host.commit(.whiteBalanceCustom(kelvin: automatic ?? currentKelvin, tint: currentTint), from: .sheet(commonField))
                     }
+                }
+                if let shown = locked ? currentKelvin : (manual ? nil : host.autoWhiteBalanceReadout) {
+                    Text(verbatim: locked ? "Locked at \(shown) K" : "The camera uses \(shown) K now")
+                        .font(MonitorTheme.font(12)).monospacedDigit().foregroundStyle(MonitorTheme.text)
                 }
                 if manual {
                     MonitorChoiceRow("KELVIN", Set([2800, 3200, 4000, 4500, 5000, 5600, 6500, 7500, currentKelvin]).sorted(),

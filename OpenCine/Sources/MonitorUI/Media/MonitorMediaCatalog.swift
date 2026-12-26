@@ -344,6 +344,7 @@
         var iconSize: CGFloat = 13
         var danger = false
         let action: () -> Void
+        @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             Button(action: action) {
@@ -364,6 +365,7 @@
                     in: RoundedRectangle(cornerRadius: 9))
             }
             .buttonStyle(MonitorButtonStyle()).accessibilityLabel(label)
+            .opacity(isEnabled ? 1 : 0.35)
         }
     }
 
@@ -444,7 +446,8 @@
                 ) {
                     action(.deleteSelection)
                 }
-                .disabled(!Self.allows(.delete, in: selected))
+                // What can go, goes; the question says how many stay.
+                .disabled(!selected.contains { $0.contains(.delete) })
             }
         }
 

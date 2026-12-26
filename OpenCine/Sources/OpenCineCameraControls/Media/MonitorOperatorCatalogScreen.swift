@@ -411,7 +411,7 @@ private struct MonitorOperatorCatalogContent<Payload: Sendable, Thumbnail: View>
         case .favorite(let id): gallery.favorite(MediaAssetID(id), admitted: snapshot, operations: operations)
         case .selectAll: gallery.selectAll(admitted: snapshot)
         case .clearSelection: library.clearSelection()
-        case .deleteSelection: gallery.requestDelete(admitted: snapshot, operations: operations)
+        case .deleteSelection: gallery.requestDelete(admitted: snapshot, operations: operations, supportedSubset: true)
         case .shareSelection:
             if let records = gallery.shareSelection(admitted: snapshot, operations: operations) { share?(records, snapshot.token) }
         }

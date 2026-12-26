@@ -178,6 +178,28 @@ public final class DjiApplePictureRecovery {
                 return owner.isEndpointCurrent(self, endpoint: endpoint) ? .exhausted : .superseded
             }
         }
+        /// Renews the camera session while the app is off the screen, for the one keyframe that a
+        /// session begins with. Nothing is presented, so nothing here judges the picture or
+        /// escalates; `arrived` tells when the keyframe is kept.
+        public func renewEndpoint(_ endpoint: DjiApplePictureRecoveryEndpoint, reason: String,
+            timeout: Duration, arrived: @escaping @MainActor () -> Bool) async -> Bool {
+            guard let owner, owner.isEndpointCurrent(self, endpoint: endpoint),
+                prepareReplacementEndpoint() != nil,
+                owner.isEndpointCurrent(self, endpoint: endpoint) else { return false }
+            do {
+                try await endpoint.negotiate(reason)
+                guard owner.isEndpointCurrent(self, endpoint: endpoint) else { return false }
+                _ = owner.requestLiveView(.initial(pathProven: true, displayAttached: false), reason: reason)
+                let c = timeout.components
+                let deadline = owner.timing.monotonicNow() + Double(c.seconds) + Double(c.attoseconds) / 1e18
+                while owner.isEndpointCurrent(self, endpoint: endpoint) {
+                    if arrived() { return true }
+                    guard owner.timing.monotonicNow() < deadline else { return false }
+                    try await owner.timing.wait(.milliseconds(100))
+                }
+                return false
+            } catch { return false }
+        }
         public func waitForPicture(_ endpoint: DjiApplePictureRecoveryEndpoint,
             since started: TimeInterval, pictureIntent: Int, timeout: Duration) async -> Result {
             guard let owner, let native = owner.native else { return .superseded }

@@ -60,10 +60,12 @@ extension AppModel: CaptureSheetHost {
     var bodyFamily: CameraBodyFamily { session.bodyFamily }
     var labelProfile: CameraLabelProfile { connectedBody?.captureProfile?.labels ?? .standard }
     /// The Osmo audio settings and their reported values.
-    static func audioFields(_ status: CameraStatus) -> [CaptureAudioField] {
-        [
+    /// The Pocket 3 records neither spatial sound nor with vocal boost.
+    static func audioFields(_ status: CameraStatus, model: CameraModel? = nil) -> [CaptureAudioField] {
+        let pocket3 = model?.isPocket3 == true
+        return [
             CaptureAudioField(id: .channel, title: "Channel",
-                choices: AudioChannel.allCases.map(CaptureAudioValue.channel),
+                choices: AudioChannel.allCases.filter { !pocket3 || $0 != .spatial }.map(CaptureAudioValue.channel),
                 observed: status.audioChannel.map(CaptureAudioValue.channel)),
             CaptureAudioField(id: .wind, title: "Wind",
                 choices: WindNoiseReduction.allCases.map(CaptureAudioValue.wind),
@@ -71,10 +73,11 @@ extension AppModel: CaptureSheetHost {
             CaptureAudioField(id: .direction, title: "Direction",
                 choices: DirectionalAudio.allCases.map(CaptureAudioValue.direction),
                 observed: status.directionalAudio.map(CaptureAudioValue.direction)),
+        ] + (pocket3 ? [] : [
             CaptureAudioField(id: .vocal, title: "Vocal",
                 choices: VocalBoost.allCases.map(CaptureAudioValue.vocal),
                 observed: status.vocalBoost.map(CaptureAudioValue.vocal)),
-        ]
+        ])
     }
 
     var audioService: CaptureAudioService? {
@@ -86,7 +89,7 @@ extension AppModel: CaptureSheetHost {
             let cameraID = session.connectedCamera?.id else { return nil }
         let snapshot = session.control.current
         let sourceID = CaptureAudioSourceID(session: snapshot.session, epoch: snapshot.epoch)
-        return CaptureAudioService(sourceID: sourceID, fields: Self.audioFields(session.status),
+        return CaptureAudioService(sourceID: sourceID, fields: Self.audioFields(session.status, model: connectedBody),
             commit: { [weak self] value in
             guard let self, self.session.connectedCamera?.id == cameraID else { return .unavailable }
             let current = self.session.control.current
@@ -117,6 +120,7 @@ extension AppModel: CaptureSheetHost {
     var autoExposureLocked: Bool { session.autoExposureLock != nil }
     var autoWhiteBalanceLocked: Bool { session.autoWhiteBalanceLock != nil }
     var canLockAutoWhiteBalance: Bool { session.canLockAutoWhiteBalance }
+    var autoWhiteBalanceReadout: Int? { session.autoWhiteBalanceEstimate }
     var captureRouting: CaptureSheetRouting {
         .init(commonExposureCompensation: true, commonFocusMode: true)
     }

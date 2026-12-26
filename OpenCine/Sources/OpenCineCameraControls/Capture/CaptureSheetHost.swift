@@ -154,6 +154,8 @@
         var autoWhiteBalanceLocked: Bool { get }
         /// Whether AWB lock can pin the live Auto Kelvin now.
         var canLockAutoWhiteBalance: Bool { get }
+        /// The color temperature Auto uses now, or nil when it is not known.
+        var autoWhiteBalanceReadout: Int? { get }
         /// Compatibility flags for hosts that have not adopted `controlCapabilities`.
         var captureCapabilities: CaptureSheetCapabilities { get }
         /// The one typed capability model of the connected camera: what the shared sheets, tiles

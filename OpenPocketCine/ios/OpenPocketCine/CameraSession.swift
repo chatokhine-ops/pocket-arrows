@@ -518,6 +518,14 @@ final class CameraSession {
     /// BLE notify timestamp. Fresh while UDP is silent ⇒ half-dead socket, rebuild UDP only.
     /// Live session was backgrounded — recover UDP/VT on the next active.
     @ObservationIgnored private var needsForegroundRecover = false
+    @ObservationIgnored private var whiteBalanceMatch: Task<Void, Never>?
+    @ObservationIgnored private var lastLoggedAudioByte: UInt8?
+    /// The operator put the camera to sleep: a lost link is the wish, not a fault to repair.
+    @ObservationIgnored private var fallsAsleep = false
+    /// Keeps the picture restorable while the app is off the screen.
+    @ObservationIgnored private var backgroundPicture: Task<Void, Never>?
+    /// Back on the screen without pictures to replay: only a new camera session helps.
+    @ObservationIgnored private var backgroundLostPicture = false
     @ObservationIgnored private var lastBleNotifyAt: Date?
     /// Hard SET settle-timeouts (no ACK, no push) inside `CameraSoftAP.commandTimeoutWindow`.
     /// Counted only for the latest mailbox generation while video is not flowing.
@@ -1652,6 +1660,7 @@ final class CameraSession {
                 case .bleActivity:
                     self.lastBleNotifyAt = Date()
                 case .bleEnded:
+                    if self.fallsAsleep { return }
                     if case .live = self.phase {
                         if self.liveVideoIsFresh(), let camera = self.connectedCamera {
                             self.reconnectBleKeepingLive(camera)
@@ -1806,7 +1815,38 @@ final class CameraSession {
         controlBusy = true
         fireCamera(
             frame, name: "Photo", retransmits: false, admission: admission,
-            onSettle: { [weak self] _ in self?.controlBusy = false })
+            onSettle: { [weak self] taken in
+                self?.controlBusy = false
+                // Nothing else on the screen tells that a picture was taken.
+                if taken { self?.controlNote = "Photo taken" }
+            })
+    }
+
+    /// Asked for by the operator after a five second hold and a yes. Once, never while recording.
+    /// The session ends with it: a reconnect would wake the camera again.
+    func sleepCamera() {
+        guard phase == .live, !status.isRecording, !controlBusy, !isBrowsingMedia, !gimbalCalibration.isRunning,
+            !fallsAsleep else {
+            controlNote = "Not now: the camera is busy."
+            return
+        }
+        let frame = Commands.hibernate()
+        fallsAsleep = true
+        ControlLiveLog.line("power: send sleep 0x53/0x10 payload=\(Duml.hex(frame.payload)) via=ble")
+        controlNote = "The camera goes to sleep"
+        ble.send(frame)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.fallsAsleep else { return }
+            self.fallsAsleep = false
+            let alive = self.datalink?.lastStatusAt.map { Date().timeIntervalSince($0) < 1.5 } == true
+            ControlLiveLog.line("power: after sleep command alive=\(alive ? 1 : 0)")
+            if alive {
+                self.controlNote = "The camera stayed on. Hold its own record key to turn it off."
+            } else {
+                self.disconnect()
+            }
+        }
     }
 
     /// Explicit start or stop. Callers go through `control`, which checks the reported
@@ -2205,14 +2245,56 @@ final class CameraSession {
 
     var canLockAutoWhiteBalance: Bool { WhiteBalance.lockingAuto(status) != nil }
 
-    /// Pins the live Auto Kelvin as Custom (no captured native AWB lock). The
-    /// optimistic Custom lands first, so the lock never sees a stale Auto.
+    /// The Kelvin a Pocket 3 reports in Auto lies below the one that gives the same picture in
+    /// Custom: 4000 K reported looked like 5000 K. Each lock measures the ratio again.
+    private static let autoKelvinScaleKey = "WhiteBalance.autoScale.v1"
+    private var autoKelvinScale: Double {
+        guard connectedCamera?.model.isPocket3 == true else { return 1 }
+        let saved = UserDefaults.standard.double(forKey: Self.autoKelvinScaleKey)
+        return (0.7...1.6).contains(saved) ? saved : 1.25
+    }
+
+    /// The Custom Kelvin that looks like Auto now.
+    var autoWhiteBalanceEstimate: Int? {
+        guard let wb = WhiteBalance.lockingAuto(status) else { return nil }
+        return WhiteBalance.snappedKelvin(Int((Double(wb.kelvin) * autoKelvinScale).rounded()))
+    }
+
+    /// Holds the color Auto has now. The camera has no lock of its own, so this sets Custom, then
+    /// compares the picture before and after and corrects the Kelvin until they agree.
     func lockAutoWhiteBalance() {
-        guard autoWhiteBalanceLock == nil, let wb = WhiteBalance.lockingAuto(status) else { return }
-        setWhiteBalanceCustom(kelvin: wb.kelvin, tint: wb.tint)
-        if pendingWhiteBalance == wb || status.whiteBalance == wb {
-            autoWhiteBalanceLock = AutoWhiteBalanceLock(kelvin: wb.kelvin)
+        guard autoWhiteBalanceLock == nil, let reported = WhiteBalance.lockingAuto(status),
+            let first = autoWhiteBalanceEstimate else { return }
+        let before = PictureTint.measure(decoder.backdropSource)
+        guard pinWhiteBalance(kelvin: first, tint: reported.tint) else { return }
+        whiteBalanceMatch?.cancel()
+        guard let before else { return }
+        whiteBalanceMatch = Task { @MainActor [weak self] in
+            var match = WhiteBalanceMatch(start: first)
+            for _ in 0..<5 {
+                do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+                guard let self, self.autoWhiteBalanceLock?.kelvin == match.kelvin, self.phase == .live,
+                    let now = PictureTint.measure(self.decoder.backdropSource), now.sameScene(as: before) else { return }
+                let difference = now.blueness - before.blueness
+                ControlLiveLog.line("wb: lock \(match.kelvin)K reported=\(reported.kelvin)K difference=\(String(format: "%.2f", difference))")
+                guard let next = match.next(difference: difference) else {
+                    if match.settled {
+                        UserDefaults.standard.set(Double(match.kelvin) / Double(reported.kelvin), forKey: Self.autoKelvinScaleKey)
+                    }
+                    return
+                }
+                guard self.pinWhiteBalance(kelvin: next, tint: reported.tint) else { return }
+            }
         }
+    }
+
+    @discardableResult
+    private func pinWhiteBalance(kelvin: Int, tint: Int) -> Bool {
+        let wb = WhiteBalance.custom(kelvin: kelvin, tint: tint)
+        setWhiteBalanceCustom(kelvin: kelvin, tint: tint)
+        guard pendingWhiteBalance == wb || status.whiteBalance == wb else { return false }
+        autoWhiteBalanceLock = AutoWhiteBalanceLock(kelvin: kelvin)
+        return true
     }
 
     /// Camera-reported status with the pending white-balance request laid over it, for WB
@@ -2901,18 +2983,6 @@ final class CameraSession {
         var target: TrackingBox
         var lastHit: Date
     }
-
-    @ObservationIgnored private(set) lazy var cameraSounds = CameraSoundControl(
-        read: { [weak self] id in
-            guard let self, let datalink = self.datalink, !self.status.isRecording, !self.isBrowsingMedia
-            else { return false }
-            return datalink.sendUntracked(Commands.paramRead(id)) != 0
-        },
-        write: { [weak self] setting, on in
-            guard let self, !self.status.isRecording else { return }
-            self.fireCamera(Commands.paramWrite(setting, on: on), name: on ? "Sounds on" : "Sounds off")
-        },
-        log: { ControlLiveLog.line($0) })
 
     /// One fire-and-forget SET. Latest-wins pending while the same opcode is in flight.
     private func fireCamera(
@@ -4018,7 +4088,48 @@ final class CameraSession {
         if case .live = phase { needsForegroundRecover = true }
     }
 
+    /// The app left the screen with the link alive. iOS ends the native decoder now, and the
+    /// camera sends a keyframe only when a session begins (measured on a Pocket 3: about 8 s from
+    /// a new session to the picture). So the session is renewed here, out of sight, and the
+    /// pictures since its keyframe are kept: the way back is a short replay, not a new session.
+    func noteSceneEnteredBackground() {
+        guard backgroundPicture == nil, phase == .live, !isMultiviewBorrowed, !isBrowsingMedia,
+            decoder.pauseForBackground()
+        else { return }
+        ControlLiveLog.line("session: background keeps pictures, kept=\(decoder.keepsPicture ? 1 : 0)")
+        backgroundPicture = Task { @MainActor [weak self] in
+            var failures = 0
+            while !Task.isCancelled, let self, self.decoder.pausedForBackground {
+                if !self.decoder.keepsPicture, failures < 5, self.phase == .live, !self.isBrowsingMedia,
+                    !self.sessionRecovery.isRecovering, !self.pictureRecovery.isBusy,
+                    self.datalink?.isRebuilding != true, self.cameraPathReady()
+                {
+                    var renewed = false
+                    let began = Date()
+                    let started = self.startFeedRecovery { [weak self] attempt in
+                        guard let self, let driver = self.datalink else { return }
+                        renewed = await attempt.renewEndpoint(.init(datalink: driver),
+                            reason: "background", timeout: .seconds(12)
+                        ) { [weak self] in self?.decoder.keepsPicture == true }
+                    }
+                    while started, self.pictureRecovery.isBusy, !Task.isCancelled {
+                        do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                    }
+                    failures = renewed ? 0 : failures + 1
+                    ControlLiveLog.line("session: background renewal kept=\(renewed ? 1 : 0) ms=\(Int(Date().timeIntervalSince(began) * 1000))")
+                }
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+            }
+        }
+    }
+
     func noteSceneBecameActive() {
+        backgroundPicture?.cancel()
+        backgroundPicture = nil
+        let wasPaused = decoder.pausedForBackground
+        let replays = decoder.resumeFromBackground()
+        if wasPaused { ControlLiveLog.line("session: back on screen, replay=\(replays ? 1 : 0)") }
+        backgroundLostPicture = wasPaused && !replays
         sceneActive = true
         recoveryEpisode.resume()
         recordFeedBreadcrumb(.sceneActivity, detail: "active")
@@ -4075,8 +4186,15 @@ final class CameraSession {
         // absent path with its 8 s grace; tearing BLE down here reconnected
         // on nearly every return from another app.
         guard pathReady else { return }
+        // The kept pictures decode at full speed; the newest one ends the return.
+        let replayDeadline = now.addingTimeInterval(8)
+        while decoder.isReplaying, Date() < replayDeadline {
+            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            guard isLivePictureRepairCurrent(pictureOwner) else { return }
+        }
         if hasFreshRecoveryPicture(
-            since: now.addingTimeInterval(-FeedWatchdog.stallThreshold), now: now)
+            since: Date().addingTimeInterval(-FeedWatchdog.stallThreshold), now: Date()),
+            !backgroundLostPicture
         {
             return
         }
@@ -4102,6 +4220,15 @@ final class CameraSession {
             ControlLiveLog.line("session: foreground video stale, renegotiating endpoint")
             startFeedRecovery { [weak self] attempt in
                 await self?.repairDatalink(reason: "foreground", attempt: attempt)
+            }
+            return
+        }
+        if backgroundLostPicture {
+            // The camera answers no keyframe request inside a session: asking first cost 4 s.
+            backgroundLostPicture = false
+            ControlLiveLog.line("session: foreground without references, renegotiating endpoint at once")
+            startFeedRecovery { [weak self] attempt in
+                await self?.repairDatalink(reason: "foreground references", attempt: attempt)
             }
             return
         }
@@ -4517,6 +4644,7 @@ final class CameraSession {
     }
 
     func beginSessionRecovery(reason: String, trigger: SessionRecoveryTrigger = .bleDropped) {
+        if fallsAsleep { return }
         let target = connectedCamera?.id.uuidString ?? recoverySnapshotStorage.targetID ?? reconnectTarget?.uuidString
         recoveryEpisode.begin(targetID: target, trigger: trigger, reason: reason)
     }
@@ -4673,9 +4801,11 @@ final class CameraSession {
             subjectTracking.receiveLivePush(frame.payload)
         }
         if frame.cmdSet == 0x04 { gimbal.noteCalibration(frame) }
-        if frame.cmdSet == 0x02, frame.cmdId == 0x8E, let read = CameraParam.parseBlobReply(frame.payload) {
-            cameraSounds.note(id: read.pid, value: read.value)
+        if frame.cmdSet == 0x02, frame.cmdId == 0xA0, frame.payload.count > 3, frame.payload[3] != lastLoggedAudioByte {
+            lastLoggedAudioByte = frame.payload[3]
+            ControlLiveLog.line("audio: byte2=\(String(format: "%02X", frame.payload[3]))")
         }
+        if frame.cmdSet == 0x53 { ControlLiveLog.line("power: got 0x53/0x10 flags=0x\(String(frame.flags, radix: 16)) payload=\(Duml.hex(frame.payload))") }
         _ = CameraStatusDecoder.apply(
             frame, to: &cameraReportedCapture, model: connectedCamera?.model)
         controlSeam?.sessionDidChange()

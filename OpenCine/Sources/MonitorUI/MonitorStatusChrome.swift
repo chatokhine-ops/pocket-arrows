@@ -84,19 +84,10 @@
             minimumOccupiedTop: minimumOccupiedTop, spacing: primaryFit?.spacing ?? 8,
             allowsFallbackRows: !(primaryFit?.completeSingleRow ?? false)
           ) {
-            HStack(spacing: 0) { if showsRecording { MonitorRecordingReadout(status: status) } }
+            HStack(spacing: 0) { if showsRecording { MonitorRecordingReadout(status: status, showsElapsed: false) } }
             HStack(spacing: 0) {
-              if showsTimecode {
-                MonitorStatusClockSlot(read: clock, fallback: status.timecode) { shown in
-                  if let primaryFit, primaryFit.tracking < 0 {
-                    MonitorPortraitTrackedClock(
-                      shown, placeholder: status.timecodePlaceholder, fit: primaryFit)
-                  } else {
-                    MonitorClock(
-                      shown, placeholder: status.timecodePlaceholder,
-                      fontSize: primaryFit?.clockSize ?? (layout.tablet ? 25 : 23))
-                  }
-                }
+              if showsRecording, status.recording == true, let elapsed = status.elapsedSeconds {
+                MonitorRunningTime(reported: elapsed, fontSize: primaryFit?.clockSize ?? (layout.tablet ? 25 : 23))
               }
             }
             .fixedSize(horizontal: primaryFit != nil, vertical: false)
@@ -184,31 +175,14 @@
     public var body: some View {
       HStack(spacing: 10) {
         if showsRecording && (!omitsUnknown || status.recording != nil) {
-          MonitorRecordingReadout(status: status)
+          MonitorRecordingReadout(status: status, showsElapsed: false)
         }
-        if showsTimecode {
-          MonitorStatusClockSlot(read: clock, fallback: status.timecode) { shown in
-            if !omitsUnknown {
-              MonitorClock(shown, placeholder: status.timecodePlaceholder, fontSize: layout.tablet ? 25 : 23)
-            } else if let reported = MonitorStatusPresentation.reportedClock(shown) {
-              MonitorClock(reported, placeholder: status.timecodePlaceholder, fontSize: layout.tablet ? 25 : 23)
-            }
-          }
+        if showsRecording, status.recording == true, let elapsed = status.elapsedSeconds {
+          MonitorRunningTime(reported: elapsed, fontSize: layout.tablet ? 27 : 25)
         }
       }
       .monitorReadoutShadow()
     }
-  }
-
-  /// Reads a source's live clock in its own body. A timecode that advances every live view frame
-  /// then re-renders this readout only, not the status composition and the surface that hold it
-  /// (lane media-perf 2026-10-25: Z's per-frame timecode re-evaluated the whole live surface).
-  /// Without a reader the status value shows, as before.
-  private struct MonitorStatusClockSlot<Clock: View>: View {
-    let read: (() -> String?)?
-    let fallback: String?
-    @ViewBuilder let render: (String?) -> Clock
-    var body: some View { render(read.map { $0() } ?? fallback) }
   }
 
   /// Reserve performance first; storage scales inside its remaining slot.
@@ -326,18 +300,59 @@
     }
   }
 
+  /// The running time of the clip, the largest figure of the row. The camera reports its seconds
+  /// unevenly, so the phone counts them, from the camera's own figure, and follows the camera only
+  /// when the two are more than a second and a half apart.
+  public struct MonitorRunningTime: View {
+    private let reported: Int
+    private let fontSize: CGFloat
+    @State private var began: Date?
+    public init(reported: Int, fontSize: CGFloat) {
+      self.reported = reported
+      self.fontSize = fontSize
+    }
+    public var body: some View {
+      TimelineView(.periodic(from: began ?? .now, by: 1)) { context in
+        // Half a tick of tolerance: a timeline date can lie just before its second.
+        let seconds = began.map { Int(context.date.timeIntervalSince($0) + 0.05) } ?? reported
+        Text(MonitorStatusPresentation.runningLabel(seconds))
+          .font(MonitorTheme.font(fontSize, weight: .semibold)).monospacedDigit()
+          .foregroundStyle(MonitorTheme.recording).lineLimit(1).fixedSize()
+          .contentTransition(.identity)
+          .accessibilityLabel(localized("Recording time"))
+      }
+      .transaction { $0.animation = nil }
+      .onChange(of: reported, initial: true) { _, value in
+        let now = Date()
+        // A whole reported second is on average half a second old.
+        let camera = Double(value) + 0.5
+        guard let began, abs(now.timeIntervalSince(began) - camera) < 1.5 else {
+          began = now.addingTimeInterval(value == 0 ? 0 : -camera)
+          return
+        }
+      }
+      .accessibilityIdentifier("monitor.recording.time")
+    }
+  }
+
   /// Camera telemetry supplies elapsed time. Unknown recording never displays Standby.
   public struct MonitorRecordingReadout: View {
     @Environment(\.monitorPortraitPrimaryFit) private var primaryFit
     private let status: MonitorStatusPresentation
-    public init(status: MonitorStatusPresentation) { self.status = status }
+    private let showsElapsed: Bool
+    public init(status: MonitorStatusPresentation, showsElapsed: Bool = true) {
+      self.status = status
+      self.showsElapsed = showsElapsed
+    }
     public var body: some View {
       HStack(spacing: primaryFit?.recordingSpacing ?? 5) {
         Text(status.recordingLabel + (primaryFit?.recordingSpacing == 0 ? " " : ""))
           .tracking(primaryFit?.tracking ?? 0)
           .foregroundStyle(status.recording == true ? MonitorTheme.recording : .white)
-        Text(status.elapsedLabel).tracking(primaryFit?.tracking ?? 0).foregroundStyle(
-          MonitorTheme.secondary)
+        if showsElapsed {
+          Text(status.elapsedLabel).tracking(primaryFit?.tracking ?? 0).foregroundStyle(
+            MonitorTheme.secondary)
+        }
       }
       .font(MonitorTheme.font(10, weight: .semibold)).monospacedDigit()
       .padding(.horizontal, primaryFit?.recordingPadding ?? 8).padding(.vertical, 4)
@@ -348,26 +363,6 @@
         status.elapsedSeconds == nil ? localized("Elapsed time unknown") : status.elapsedLabel
       )
       .accessibilityIdentifier("monitor.recording.readout")
-    }
-  }
-
-  private struct MonitorPortraitTrackedClock: View {
-    let clock: String?
-    let placeholder: String
-    let fit: MonitorPortraitPrimaryFit
-    init(_ clock: String?, placeholder: String, fit: MonitorPortraitPrimaryFit) {
-      self.clock = clock
-      self.placeholder = placeholder
-      self.fit = fit
-    }
-    var body: some View {
-      let displayed = clock ?? placeholder
-      let components = MonitorTimecodeFormat.accentComponents(in: displayed)
-      (Text(components.base).foregroundColor(.white)
-        + Text(components.accent).foregroundColor(MonitorTheme.accent))
-        .font(MonitorTheme.font(fit.clockSize, weight: .medium)).monospacedDigit()
-        .tracking(fit.tracking).lineLimit(1).fixedSize(horizontal: true, vertical: true)
-        .accessibilityLabel(clock.map { "Timecode \($0)" } ?? localized("Timecode not available"))
     }
   }
 #endif

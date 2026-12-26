@@ -76,7 +76,10 @@ public struct MonitorOperatorFocusObservation {
     public let confirmRecording: Bool
     public let busy: () -> Bool
     public let takePhoto: () -> Void
-    public init(confirmRecording: Bool, busy: @escaping () -> Bool, takePhoto: @escaping () -> Void) {
+    public let sleep: (() -> Void)?
+    public init(confirmRecording: Bool, busy: @escaping () -> Bool, takePhoto: @escaping () -> Void,
+        sleep: (() -> Void)? = nil) {
+        self.sleep = sleep
         self.confirmRecording = confirmRecording; self.busy = busy; self.takePhoto = takePhoto
     }
 }
@@ -142,7 +145,8 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
                 },
                 record: {
                     .init(photo: host.cameraStatus.isPhoto, confirm: capture.confirmRecording, busy: capture.busy(),
-                        openMode: { host.captureSheet = .mode }, external: nil)
+                        // The mode is in the 4K 25P card; the hold belongs to the camera's sleep.
+                        openMode: nil, external: nil, sleep: capture.sleep)
                 },
                 // `LiveExposureSlider` shows the exposure and sets it.
                 exposure: nil,
@@ -178,7 +182,7 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
                 MonitorCaptureButton(control: host.control, diameter: diameter,
                     enabled: !host.operatorSession.locked && !host.sessionLocked, busy: capture.busy(), photo: true,
                     confirm: capture.confirmRecording, haptics: host.hapticsEnabled, takePhoto: capture.takePhoto,
-                    openMode: { host.captureSheet = .mode })
+                    sleep: capture.sleep)
             }, preview: preview, lookMenu: lookMenu)
     }
 
@@ -192,7 +196,11 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
             .init(id: key, title: title, value: text, section: section, accessibilityIdentifier: identifier)
         }
         // The one shared storage cycle (A5-11): free space, percentage, then estimated time.
-        let storageForms = StorageReadoutCycle.forms(host.control.snapshot?.storage, photo: photo)
+        // It starts with the time left, which is what a concert needs; a tap goes on to the space.
+        var storageForms = StorageReadoutCycle.forms(host.control.snapshot?.storage, photo: photo)
+        if let time = host.control.snapshot?.storage?.recordingTimeLabel, let index = storageForms.lastIndex(of: time), index > 0 {
+            storageForms.insert(storageForms.remove(at: index), at: 0)
+        }
         let storageText = storageForms[0]
         let storage = host.chromeSectionMounts(.storage)
             ? row(.resolution, localized("Storage remaining"), storageText, .storage, "monitor.storage") : nil
@@ -201,22 +209,22 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
             photo ? host.currentShootingMode?.label(for: host.connectedBody) ?? localized("Photo") : formatLabel ?? "--",
             .format, photo ? "monitor.capture.mode" : "monitor.capture.format")] : []
         let setup = row(photo ? .mode : .resolution, photo ? localized("Shooting mode") : localized("Recording options"),
-            photo ? localized("MODE") : formatLabel ?? localized("REC SETUP"),
+            photo ? localized("PHOTO") : formatLabel ?? localized("REC SETUP"),
             .format, photo ? "monitor.capture.mode" : "monitor.capture.format")
-        let color = !photo && host.chromeSectionMounts(.color)
-            ? row(.color, localized("Color mode"), recordingFormat?.profile ?? "--", .color, "monitor.capture.color") : nil
-        let mode = !photo ? row(.mode, "Shooting mode", host.currentShootingMode?.label(for: host.connectedBody) ?? localized("Video"),
-            nil, "monitor.capture.mode") : nil
+        // Words, not keys: 4K 25P opens the one card that sets all of it. The plain color goes
+        // without a word; a flat or an HDR picture must not be forgotten.
+        let flat = [ColorMode.normal, .normal10].contains(value.colorMode ?? .normal)
+        let captions: [String] = photo ? [] : [host.currentShootingMode?.label(for: host.connectedBody) ?? localized("Video")]
+            + (flat ? [] : [recordingFormat?.profile].compactMap { $0 })
         // The single-camera clock slot follows the DISP section (placeholder by declared precision
         // when the body has no timecode, as main showed it); Multi View tiles follow the declaration.
         return .init(recording: host.liveStatus, showsTimecode: host.chromeSectionMounts(.timecode) && !photo,
             showsRecording: host.chromeSectionMounts(.recReadout) && !photo, storage: storage, format: format,
             fps: host.chromeSectionMounts(.batteries) ? host.liveFPS : nil,
             signalBars: host.chromeSectionMounts(.batteries) ? host.liveSignalBars : nil, fpsSection: .batteries,
-            portraitFormat: setup, portraitCaption: photo ? nil : recordingFormat?.profile,
-            color: color, mode: mode,
+            portraitFormat: setup,
             storageAlternatives: Array(storageForms.dropFirst()),
-            headerAccent: host.controlCapabilities.headerAccent)
+            headerAccent: host.controlCapabilities.headerAccent, captions: captions)
     }
 }
 
@@ -337,7 +345,7 @@ private struct MonitorOperatorMotionContent<Host: LiveChromeHost & GimbalPanelHo
             MovablePanel(name: upright ? "exposure-right" : "exposure", base: CGRect(x: place.x, y: place.y,
                 width: width, height: height), viewport: a.layout.viewport) { handle in
                 LiveExposureSlider<Host, Host.Palette>(host: host,
-                    enabled: !a.locked && !host.coverOpen && a.interactive && !a.capturePresented, handle: handle)
+                    enabled: !host.coverOpen && a.interactive && !a.capturePresented, locked: a.locked, handle: handle)
             }
                 .id("live-exposure-\(a.layout.viewport.height > a.layout.viewport.width)")
                 .opacity(a.capturePresented ? 0 : 1)

@@ -22,7 +22,10 @@
 
         let host: Host
         let enabled: Bool
+        /// Under the screen lock the sun answers only to a long press, for one move.
+        var locked = false
         let handle: AnyGesture<Void>
+        @State private var opened = false
         @State private var start: Start?
         @State private var refused = false
         /// Where the finger holds the sun; it follows without steps.
@@ -54,19 +57,11 @@
                 }
                 .foregroundStyle(Palette.text)
                 .frame(width: Self.width, height: 38).contentShape(Rectangle())
-                .gesture(handle)
+                .gesture(handle).allowsHitTesting(!locked)
                 GeometryReader { proxy in
                     track(proxy.size)
                         .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 2)
-                                .onChanged { move(by: -$0.translation.height, length: Self.travel(proxy.size.height)) }
-                                .onEnded { _ in
-                                    start = nil
-                                    chosen = nil
-                                    sent = nil
-                                    refused = false
-                                })
+                        .gesture(locked ? guarded(proxy.size.height) : free(proxy.size.height))
                 }
                 if !manual {
                     Button { host.facePriorityExposureEnabled.toggle() } label: {
@@ -81,13 +76,16 @@
                                 ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Color.white.opacity(0.14)),
                             in: RoundedRectangle(cornerRadius: 8))
                     }
-                    .buttonStyle(.plain).padding(.bottom, 5)
+                    .buttonStyle(.plain).padding(.bottom, 5).allowsHitTesting(!locked)
                     .accessibilityLabel(Text(verbatim: "Face priority"))
                     .accessibilityAddTraits(host.facePriorityExposureEnabled ? .isSelected : [])
                 }
             }
             .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+            .opacity(locked && !opened ? 0.4 : 1)
             .allowsHitTesting(enabled)
+            .sensoryFeedback(.impact(weight: .medium), trigger: opened) { _, on in on }
+            .onChange(of: locked) { _, _ in opened = false }
             .onChange(of: enabled) { _, on in
                 if !on {
                     start = nil
@@ -111,6 +109,32 @@
                 sent = nil
                 refused = false
             }
+        }
+
+        private func finish() {
+            start = nil
+            chosen = nil
+            sent = nil
+            refused = false
+            opened = false
+        }
+
+        private func free(_ height: CGFloat) -> AnyGesture<Void> {
+            AnyGesture(DragGesture(minimumDistance: 2)
+                .onChanged { move(by: -$0.translation.height, length: Self.travel(height)) }
+                .onEnded { _ in finish() }.map { _ in () })
+        }
+
+        private func guarded(_ height: CGFloat) -> AnyGesture<Void> {
+            AnyGesture(LongPressGesture(minimumDuration: 0.5).sequenced(before: DragGesture(minimumDistance: 0))
+                .onChanged { value in
+                    guard case .second(true, let drag) = value else { return }
+                    opened = true
+                    if let drag, abs(drag.translation.height) > 2 || start != nil {
+                        move(by: -drag.translation.height, length: Self.travel(height))
+                    }
+                }
+                .onEnded { _ in finish() }.map { _ in () })
         }
 
         private static func travel(_ height: CGFloat) -> CGFloat { max(1, height - 52) }

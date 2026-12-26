@@ -279,7 +279,11 @@ public final class MonitorMediaGalleryModel<Payload: Sendable> {
         let records = supportedSubset ? selected.filter { canDelete($0, operations: operations) } : selected
         guard !records.isEmpty, records.allSatisfy({ canDelete($0, operations: operations) }) else { return }
         guard isCurrent(snapshot) else { return }
-        let message = operations.deletionMessage?(records)
+        var message = operations.deletionMessage?(records)
+        let kept = selected.count - records.count
+        if message == nil, kept > 0 {
+            message = localized("Delete \(String(records.count)) items from the camera? \(String(kept)) cannot be deleted from here and stay.")
+        }
         guard isCurrent(snapshot) else { return }
         deletion = (snapshot, records, operations, lifetime); deleteRequestID = UUID()
         deleteCount = records.count; deletionMessage = message; confirmationPresented = true

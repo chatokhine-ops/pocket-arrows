@@ -282,9 +282,6 @@ public struct MonitorOperatorSettingsScreen<Payload: Sendable, Looks: MonitorLoo
         case .gyro:
             if let gyro = source.gyro { MonitorSettingsGyroCard(gyro: gyro, feedback: source.feedback) }
         case .safety:
-            if let sounds = source.cameraSounds {
-                MonitorSettingsRowCard(title: "Camera") { CameraSoundRow(sounds: sounds, enabled: true) }
-            }
             MonitorOperatorSafetySettings(recordConfirmation: controls.recordConfirmation, haptics: controls.haptics.value,
                 keepScreenAwake: controls.keepAwake.value, hapticsHelp: controls.haptics.help,
                 keepScreenAwakeHelp: controls.keepAwake.help, feedback: source.feedback)

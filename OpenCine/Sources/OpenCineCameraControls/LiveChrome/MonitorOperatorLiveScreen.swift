@@ -65,6 +65,8 @@
         func cancelProgrammedGimbalMove()
         /// The photo shutter.
         func takeLivePhoto()
+        /// Puts the camera to sleep and ends the session.
+        func sleepCamera()
     }
 
     extension MonitorLiveScreenSession {
@@ -251,7 +253,8 @@
                     recovering: model.session.feedRecovering, zoom: capability.zoom, gimbal: capability.gimbal,
                     headTracking: capability.headTracking, watching: model.isWatchingFeed),
                 capture: MonitorOperatorLiveCaptureSource(confirmRecording: model.recordConfirmationEnabled,
-                    busy: { model.session.controlBusy }, takePhoto: { model.session.takeLivePhoto() }),
+                    busy: { model.session.controlBusy }, takePhoto: { model.session.takeLivePhoto() },
+                    sleep: { model.session.sleepCamera() }),
                 zoom: zoomSource, focus: focusSource, assists: model.liveAssistSource, voice: nil,
                 portraitAspect: Bindable(model).portraitFeedAspect, orientation: orientationObserver.orientation,
                 controlNote: Bindable(model.session).controlNote,

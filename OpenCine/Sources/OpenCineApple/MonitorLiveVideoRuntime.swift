@@ -48,6 +48,21 @@ open class MonitorLiveVideoRuntime {
         accepts(sourceToken) && (shouldStartVT || referenceRecoveryNeeded)
     }
     public private(set) var referenceRecoveryNeeded = false
+    /// The compressed pictures since the last random access. The camera sends one keyframe per
+    /// session, and iOS ends the native decoder of an app that leaves the screen, so these units
+    /// are the only way back to the picture without a new camera session.
+    private var keptUnits: [[UInt8]] = []
+    private var keptBytes = 0
+    private var keptIntact = false
+    /// The app is off the screen: pictures are kept, not decoded.
+    public private(set) var pausedForBackground = false
+    private var replay: Task<Void, Never>?
+    public var isReplaying: Bool { replay != nil }
+    /// About 95 s of a live view at 25 pictures a second.
+    package static let keptUnitLimit = 2400
+    package static let keptByteLimit = 64 << 20
+    /// Whether the kept pictures reach back to a random access without a gap.
+    public var keepsPicture: Bool { keptIntact }
     /// Last accepted IRAP. Tells the source recovery policy an enable was already answered.
     public private(set) var lastIrapAt: Date?
     /// VT submission order. A late failure callback for a picture submitted before the last
@@ -615,6 +630,9 @@ open class MonitorLiveVideoRuntime {
             avc
             ? slices.contains { !$0.isEmpty && Avc.nalType($0[0]) == Avc.idr }
             : slices.contains { !$0.isEmpty && Hevc.isIRAP(Hevc.nalType($0[0])) }
+        keep(accessUnit, hasIDR: hasIDR)
+        // Off the screen there is no decoder to feed; during a replay this unit waits its turn.
+        if pausedForBackground || replay != nil { return false }
         if pendingParameterChangeEnable {
             pendingParameterChangeEnable = false
             if !hasIDR
@@ -809,8 +827,137 @@ open class MonitorLiveVideoRuntime {
         }
     }
 
+    // MARK: Off the screen and back
+
+    private func keep(_ unit: [UInt8], hasIDR: Bool) {
+        if hasIDR {
+            dropKeptUnits()
+            keptIntact = true
+        }
+        guard keptIntact else { return }
+        keptUnits.append(unit)
+        keptBytes += unit.count
+        guard replay == nil,
+            keptUnits.count > Self.keptUnitLimit || keptBytes > Self.keptByteLimit
+        else { return }
+        dropKeptUnits()
+    }
+
+    private func dropKeptUnits() {
+        replay?.cancel()
+        replay = nil
+        keptUnits.removeAll()
+        keptBytes = 0
+        keptIntact = false
+    }
+
+    /// The app left the screen. False when the display layer decodes: nothing is kept then.
+    public func pauseForBackground() -> Bool {
+        guard sourceToken != nil, shouldStartVT else { return false }
+        replay?.cancel()
+        replay = nil
+        pausedForBackground = true
+        return true
+    }
+
+    /// The app is back. Decodes the kept pictures at full speed and shows the newest ones.
+    /// False when there is nothing to replay: only a new camera session brings the picture back.
+    public func resumeFromBackground() -> Bool {
+        guard pausedForBackground else { return false }
+        pausedForBackground = false
+        if displayLayer.status == .failed || displayLayer.requiresFlushToResumeDecoding {
+            displayLayer.flush()
+        }
+        guard keptIntact, !keptUnits.isEmpty, vt.format != nil else {
+            // The pictures that came meanwhile were not decoded: what follows has no reference.
+            referenceRecoveryNeeded = true
+            hasSubmittedRandomAccess = false
+            beginIDRHold()
+            return false
+        }
+        rebuildVT(force: true)
+        guard vt.session != nil, !vt.sessionFailed else {
+            referenceRecoveryNeeded = true
+            beginIDRHold()
+            return false
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        let source = sourceToken
+        let generation = vt.fence.generation
+        lastIrapSubmission = submissionSequence
+        replay = Task { @MainActor [weak self] in
+            var next = 0
+            while let self, !Task.isCancelled, self.keptIntact, next < self.keptUnits.count {
+                guard self.accepts(source, generation: generation), !self.vt.sessionFailed else {
+                    return self.failReplay()
+                }
+                let end = min(next + 24, self.keptUnits.count)
+                while next < end {
+                    let shows = self.keptUnits.count - next <= 2
+                    guard self.replayUnit(self.keptUnits[next], shows: shows, source: source) else {
+                        return self.failReplay()
+                    }
+                    next += 1
+                }
+                // Lets the screen draw and new units join the end.
+                do { try await Task.sleep(for: .milliseconds(1)) } catch { return }
+            }
+            guard let self, !Task.isCancelled, self.keptIntact else { return }
+            self.replay = nil
+            self.hasSubmittedRandomAccess = true
+            self.referenceRecoveryNeeded = false
+            self.awaitingIDR = false
+            self.lastIrapAt = Date()
+            let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+            self.configuration.assists.journal("decoder: replayed \(next) kept pictures in \(ms) ms")
+        }
+        return true
+    }
+
+    private func failReplay() {
+        configuration.assists.journal("decoder: replay of kept pictures failed")
+        dropKeptUnits()
+        noteCompressedDiscontinuity()
+        referenceRecoveryNeeded = true
+    }
+
+    private func replayUnit(_ unit: [UInt8], shows: Bool, source: MonitorVideoSourceToken?) -> Bool {
+        let avc = liveCodec == .avc
+        let slices = Hevc.nalUnits(unit).filter { nal in
+            guard let first = nal.first else { return false }
+            return avc ? Avc.isVCL(Avc.nalType(first)) : Hevc.isVCL(Hevc.nalType(first))
+        }
+        // A unit of parameter sets alone carries no picture.
+        guard !slices.isEmpty else { return true }
+        guard let format = vt.format, let sample = vt.makeCompressedSample(slices, format: format) else { return false }
+        submissionSequence &+= 1
+        if shows {
+            return presentProcessed(sample, source: source, sequence: submissionSequence,
+                unit: .init(status: 0, nalTypes: [], accessUnitBytes: unit.count, irapAge: nil,
+                    parameterSetChangeAge: nil, inputHz: 0))
+        }
+        let generation = vt.fence.generation, sequence = submissionSequence
+        return vt.decode(sample, flags: [._EnableAsynchronousDecompression, ._DoNotOutputFrame], generation: generation) {
+            [weak self] output in
+            switch output {
+            // A picture that is not asked for comes back empty, without an error.
+            case .failed(let status, _) where status != noErr:
+                Task { @MainActor [weak self] in
+                    guard let self, self.accepts(source, generation: generation),
+                        sequence > self.lastIrapSubmission else { return }
+                    self.noteDecodeError(status: status, origin: "replay")
+                    self.failReplay()
+                }
+            case .failed: break
+            case .frame(let lease): lease.release()
+            }
+        } == noErr
+    }
+
     open func reset() {
         guard sourceToken != nil else { return }
+        dropKeptUnits()
+        pausedForBackground = false
         sourceLifetime.withLock { $0.advance() }
         invalidateVT()
         hasSubmittedRandomAccess = false
@@ -874,6 +1021,7 @@ open class MonitorLiveVideoRuntime {
     /// Drop format so the next IDR rebuilds it. Keeps the last displayed picture.
     /// The session may send a one-shot random-access request after this  -  never a 1 Hz re-enable loop.
     public func flushForRecovery() {
+        dropKeptUnits()
         ownedProcessedFeed?.invalidatePendingPresents()
         if displayLayer.status == .failed || displayLayer.requiresFlushToResumeDecoding {
             displayLayer.flush()
@@ -914,6 +1062,7 @@ open class MonitorLiveVideoRuntime {
     /// Missing compressed references cannot be repaired by dropping another
     /// arbitrary frame. Retain the image and let the source recovery policy request an IRAP.
     public func noteCompressedDiscontinuity() {
+        dropKeptUnits()
         referenceRecoveryNeeded = referenceRecoveryNeeded || hasSubmittedRandomAccess
         hasSubmittedRandomAccess = false
         beginIDRHold()
@@ -1377,7 +1526,7 @@ open class MonitorLiveVideoRuntime {
     }
 
     private func rebuildVT(force: Bool = false) {
-        guard shouldStartVT, vt.needsSession(force: force) else { return }
+        guard !pausedForBackground, shouldStartVT, vt.needsSession(force: force) else { return }
         invalidateVT()
         if vt.openSession() {
             sessionOwnsVT = true

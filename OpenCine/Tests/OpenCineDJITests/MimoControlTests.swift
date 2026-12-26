@@ -459,9 +459,11 @@ import Testing
                     payload: [0x00] + windBlob),
                 to: &windOnly))
         #expect(windOnly.windNR == .off)
-        #expect(windOnly.directionalAudio == nil)
+        #expect(windOnly.directionalAudio == .all)
         #expect(AudioDspBlob.wind(from: 0x3A) == .on)
-        #expect(AudioDspBlob.directional(from: 0x1A) == nil)
+        #expect(AudioDspBlob.directional(from: 0x1A) == .all)
+        // A direction with wind off, as a Pocket 3 can report it.
+        #expect(AudioDspBlob.directional(from: 0xB8) == .frontAndBack && AudioDspBlob.wind(from: 0xB8) == .off)
     }
 
     @Test func videoFormatPackAndParse() {

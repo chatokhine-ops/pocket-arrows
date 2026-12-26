@@ -118,6 +118,8 @@ public struct MonitorOperatorLiveStatus<Key: Hashable, Section: Hashable> {
     /// and changes only when the clock's shape does, so the status row fits once instead of
     /// re-evaluating the whole surface per frame. Nil keeps `recording.timecode` as the clock.
     public let liveClock: (() -> String?)?
+    /// What is in force beside the format, as plain small words: the mode, then a flat or HDR color.
+    public let captions: [String]
     public init(recording: MonitorStatusPresentation, showsTimecode: Bool, showsRecording: Bool,
         storage: MonitorOperatorLiveReadout<Key, Section>? = nil,
         format: [MonitorOperatorLiveReadout<Key, Section>] = [], fps: String? = nil,
@@ -125,7 +127,9 @@ public struct MonitorOperatorLiveStatus<Key: Hashable, Section: Hashable> {
         portraitFormat: MonitorOperatorLiveReadout<Key, Section>? = nil, portraitCaption: String? = nil,
         color: MonitorOperatorLiveReadout<Key, Section>? = nil, mode: MonitorOperatorLiveReadout<Key, Section>? = nil,
         storageAlternative: String? = nil, storageAlternatives: [String]? = nil,
-        headerAccent: MonitorHeaderAccent = .shootingMode, liveClock: (() -> String?)? = nil) {
+        headerAccent: MonitorHeaderAccent = .shootingMode, liveClock: (() -> String?)? = nil,
+        captions: [String] = []) {
+        self.captions = captions
         self.recording = recording; self.showsTimecode = showsTimecode; self.showsRecording = showsRecording
         self.liveClock = liveClock
         self.storage = storage; self.format = format; self.fps = fps; self.signalBars = signalBars; self.fpsSection = fpsSection
@@ -163,8 +167,11 @@ public struct MonitorOperatorLiveStatus<Key: Hashable, Section: Hashable> {
     public let openMode: (() -> Void)?
     public let external: MonitorOperatorExternalRecordSource?
     public let blockedReason: String?
+    /// Puts the camera to sleep after a long hold and a yes. Nil leaves the hold out.
+    public let sleep: (() -> Void)?
     public init(photo: Bool, confirm: Bool, busy: Bool, openMode: (() -> Void)?,
-        external: MonitorOperatorExternalRecordSource?, blockedReason: String? = nil) {
+        external: MonitorOperatorExternalRecordSource?, blockedReason: String? = nil, sleep: (() -> Void)? = nil) {
+        self.sleep = sleep
         self.photo = photo; self.confirm = confirm; self.busy = busy
         self.openMode = openMode; self.external = external; self.blockedReason = blockedReason
     }
@@ -737,7 +744,7 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
                 // The capture button presses itself (`pressSignal`); an external recorder is asked here.
                 if !photo, let external = facts.record.external, admitted, recordEnabled { external.request() }
             }
-            .onChange(of: displayPress) { _, _ in if exposed && !locked { session.cycle() } }
+            .onChange(of: displayPress) { _, _ in if exposed { session.cycle() } }
     }
 
     /// What the desktop window's toolbar and keys run changes with these.
@@ -882,17 +889,18 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
             let lower = Array(details) + [color].compactMap { $0 }
             let top = primary ?? lower.first
             let below = primary == nil ? Array(lower.dropFirst()) : lower
-            let caption =
-                !inline && status.portraitFormat != nil && color == nil ? status.portraitCaption : nil
+            let caption: String? =
+                inline && !status.captions.isEmpty ? status.captions.joined(separator: " \u{00B7} ") : nil
             let fit =
                 inline
                 ? top.map {
                     primarySizer.fitRow(
                         width: CGFloat(layout.status.width), scale: primaryDisplayScale,
                         typeSize: primaryTypeSize,
-                        recording: status.showsRecording
-                            ? [status.recording.recordingLabel, status.recording.elapsedLabel] : [],
-                        clock: status.showsTimecode ? status.recording.timecode ?? "--:--:--" : nil,
+                        recording: status.showsRecording ? [status.recording.recordingLabel] : [],
+                        // The running time, at the width it keeps for its first hour.
+                        clock: status.showsRecording && status.recording.recording == true
+                            ? ((status.recording.elapsedSeconds ?? 0) >= 3600 ? "0:00:00" : "00:00") : nil,
                         primary: displayValue($0), details: below.map(displayValue), caption: caption,
                         maximumSize: layout.tablet ? 25 : 23,
                         primaryIsDetail: $0.section == .codec,
@@ -947,7 +955,18 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
                         }
                     }
                 }
-                }, color: { if !inline, let color { headerReadout(color) } },
+                }, color: {
+                    if !inline, let color { headerReadout(color) }
+                    if !inline, !layout.portrait, !status.captions.isEmpty {
+                        VStack(alignment: .leading, spacing: 1) {
+                            ForEach(status.captions, id: \.self) { word in
+                                Text(word).font(MonitorTheme.font(11, weight: .semibold)).lineLimit(1).fixedSize()
+                            }
+                        }
+                        .foregroundStyle(MonitorTheme.text).padding(.leading, -14)
+                        .accessibilityElement(children: .combine)
+                    }
+                },
                 mode: {
                     if let mode = modeShown {
                         headerReadout(mode, alwaysAccent: mode.id == plan.accented)
@@ -1107,7 +1126,8 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
                 else { MonitorCaptureButton(control: control, diameter: layout.record.width, enabled: admitted, busy: !recordEnabled,
                     confirm: facts.record.confirm, haptics: host.hapticsEnabled,
                     openMode: facts.record.openMode.map { action in { if admitted && recordEnabled { action() } } },
-                    pressSignal: recordPress, blockedReason: facts.record.blockedReason)
+                    pressSignal: recordPress, blockedReason: facts.record.blockedReason,
+                    sleep: facts.record.sleep)
                     .onRecordConfirmation {
                         (host as? any TeachRepeatHost)?.teachController?.prepareForRecordConfirmation()
                     }
@@ -1116,8 +1136,9 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
         } display: {
             MonitorDisplayButton(selectedIndex: index, modeCount: modes.count,
                 title: index.map { "DISP \($0 + 1) \(session.mode.title.lowercased())" } ?? localized("DISP"),
-                size: CGSize(width: layout.display.width, height: layout.display.height), enabled: !locked,
-                action: { if exposed && !locked { session.cycle() } })
+                // It changes only what the screen shows, never the recording: usable under the lock.
+                size: CGSize(width: layout.display.width, height: layout.display.height), enabled: true,
+                action: { if exposed { session.cycle() } })
         }
     }
     private func systemButton(_ icon: MonitorIcon, _ title: String, _ id: String,

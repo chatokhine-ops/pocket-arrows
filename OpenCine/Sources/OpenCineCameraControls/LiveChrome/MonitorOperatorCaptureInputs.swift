@@ -68,10 +68,12 @@ extension MonitorOperatorCaptureInputs where Key == CaptureSheet, NativeIdentity
         append(.exposure, localized("EXPOSURE"), exposure)
         let pendingWB = host.captureStripShowsPendingEdits && status.whiteBalance?.mode == .custom && !host.autoWhiteBalanceLocked
         let wbField = pendingWB ? host.control.captureField(.whiteBalance, selection: selection)?.kelvinScrub : nil
-        let wbValue = host.autoWhiteBalanceLocked ? CaptureLists.awbLockTile : commonValue(.whiteBalance)
+        let automaticWB = !host.autoWhiteBalanceLocked && status.whiteBalance?.mode == .auto ? host.autoWhiteBalanceReadout : nil
+        let wbValue = host.autoWhiteBalanceLocked ? CaptureLists.awbLockTile
+            : automaticWB.map { "A \($0)" } ?? commonValue(.whiteBalance)
         let wbIcon: MonitorIcon?
         if case .whiteBalance(.auto)? = host.control.captureValue(.whiteBalance, selection: selection) {
-            wbIcon = host.autoWhiteBalanceLocked ? nil : .aperture
+            wbIcon = host.autoWhiteBalanceLocked || automaticWB != nil ? nil : .aperture
         } else { wbIcon = nil }
         append(.wb, localized("WB"), wbValue, field: wbField,
             icon: wbIcon,

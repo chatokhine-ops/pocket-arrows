@@ -67,6 +67,14 @@ public enum Commands {
             cmdSet: 0x53, cmdId: 0x10, payload: [0, 0, 0, 0])
     }
 
+    /// The same service with the value DJI's app names HIBERNATE, beside WAKE_UP (0) above. Sent
+    /// only when the operator asks for it. Not seen on the wire of a Pocket 3 yet.
+    public static func hibernate(id: UInt16 = 0x8054) -> Duml.Frame {
+        Duml.Frame(
+            sender: Duml.senderApp, receiver: Duml.rx1C, seq: id, flags: Duml.flagRequest,
+            cmdSet: 0x53, cmdId: 0x10, payload: [1, 0, 0, 0])
+    }
+
     public static func getWifiSsid(id: UInt16 = 0x8007) -> Duml.Frame { wifiQuery(0x07, id: id) }
     public static func getWifiPassword(id: UInt16 = 0x800E) -> Duml.Frame {
         wifiQuery(0x0E, id: id)
@@ -266,16 +274,6 @@ public enum Commands {
     public static func paramGet(_ param: CameraParam, seq: UInt16 = 0) -> Duml.Frame {
         let pid = param.rawValue
         return camera(0x8E, [0x00, 0x01, UInt8(pid & 0xFF), UInt8(pid >> 8)], seq: seq)
-    }
-
-    /// The same GET for a setting without a name here. It only reads.
-    public static func paramRead(_ id: UInt16, seq: UInt16 = 0) -> Duml.Frame {
-        camera(0x8E, [0x00, 0x01, UInt8(id & 0xFF), UInt8(id >> 8)], seq: seq)
-    }
-
-    /// One-byte SET for a setting found by `CameraSoundSetting`, with a value the camera reported.
-    public static func paramWrite(_ setting: CameraSoundSetting, on: Bool, seq: UInt16 = 0) -> Duml.Frame {
-        camera(0x8E, [0x01, 0x01, UInt8(setting.id & 0xFF), UInt8(setting.id >> 8), 0x01, on ? setting.on : setting.off], seq: seq)
     }
 
     /// `0x02/0x8E` SET = `01 01 <pid:u16-LE> <len:u8> <value…>`.
