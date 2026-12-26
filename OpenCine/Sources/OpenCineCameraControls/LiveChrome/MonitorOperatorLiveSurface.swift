@@ -401,7 +401,7 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
     public var body: some View {
         // A curve-reading tool waits for a known source curve (product ruling 2026-10-16).
         let assist = session.assist
-        let tools = MonitorAssistSelection.offeringTeleprompter(assists.tools(), available: assist.offers(.teleprompter))
+        let tools = assists.tools()
             .filter(assist.offers)
         MonitorOperatorLiveBody(host: host, control: control, session: session, live: layout, source: source,
             facts: .init(identity: source.identity(), available: source.available(), picture: source.picture(), status: source.status(),
@@ -575,8 +575,8 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
     /// AF where the app stores the Touch AF switch; ROT where the app holds the screen's rotation,
     /// never in a desktop window; TURN where the app stores the picture's rotation override.
     private var switchTools: [MonitorLiveSwitchTool] {
-        MonitorLiveSwitchTool.offered(touchFocus: session.offersTouchFocusSwitch,
-            rotationLock: rotationLockHost != nil && !desktop, pictureTurn: session.offersFeedRotationSwitch)
+        // The lock key and the camera cover these; Mimono shows none of them.
+        []
     }
     private func switchIsOn(_ tool: MonitorLiveSwitchTool) -> Bool {
         switch tool {

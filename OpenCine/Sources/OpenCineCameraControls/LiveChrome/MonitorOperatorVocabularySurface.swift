@@ -157,7 +157,9 @@ extension MonitorOperatorLiveSurface where Host: LiveChromeHost & GimbalPanelHos
                 settings: host.openSettings, media: host.openMedia),
             assists: .init(scopes: assists,
                 tools: {
-                    MonitorAssistSelection.toolbarCases
+                    // The LUT only means something for a flat picture.
+                    MonitorAssistSelection.concertCases
+                        + (host.assist.isOn(.lut) || [.dLog, .dLog2, .dLogM].contains(host.cameraStatus.colorMode) ? [.lut] : [])
                         + (host.cameraStatus.isPhoto || !host.controlCapabilities.liveAudioLevels.isShown ? [] : [.audioMeters])
                 }, rendered: { nil }, signalOptions: .init(),
                 usage: Binding(get: { host.assistToolUsage }, set: { host.assistToolUsage = $0 }),

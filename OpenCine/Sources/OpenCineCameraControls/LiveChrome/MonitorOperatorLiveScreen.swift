@@ -222,6 +222,11 @@
                     if let colorMode = model.simulatorLiveColorMode { model.session.status.colorMode = colorMode }
                 #endif
                 model.syncLiveMonitorColor()
+                // A tool without a key must not stay on: nothing on the screen could switch it off.
+                for tool in MonitorAssistSelection.settingsCases
+                where ![.lut, .evMeter, .audioMeters].contains(tool) && !MonitorAssistSelection.concertCases.contains(tool)
+                    && model.assist.isOn(tool)
+                { model.assist.toggle(tool) }
                 model.session.decoder.startSimulatorSampleIfNeeded()
                 model.session.isLocked = interfaceLocked
                 gamepad.attach(model: model)
@@ -247,7 +252,7 @@
                     headTracking: capability.headTracking, watching: model.isWatchingFeed),
                 capture: MonitorOperatorLiveCaptureSource(confirmRecording: model.recordConfirmationEnabled,
                     busy: { model.session.controlBusy }, takePhoto: { model.session.takeLivePhoto() }),
-                zoom: zoomSource, focus: focusSource, assists: model.liveAssistSource, voice: model.liveVoiceControl,
+                zoom: zoomSource, focus: focusSource, assists: model.liveAssistSource, voice: nil,
                 portraitAspect: Bindable(model).portraitFeedAspect, orientation: orientationObserver.orientation,
                 controlNote: Bindable(model.session).controlNote,
                 headTracking: MonitorOperatorHeadTrackingSource(enabled: model.headTrackingEnabled,
@@ -256,7 +261,7 @@
                 readLevel: { now, viewFlip in
                     model.liveLevelDisplay(model.session.liveLevelReading.mode(now: now, viewFlip: viewFlip))
                 },
-                pictureEV: model.livePictureEV, reference: referenceControl
+                pictureEV: model.livePictureEV, reference: nil
             ) { MonitorOperatorLiveFeedPane<Host>(viewportWidth: layout.onFeed.width)
             } preview: { model.inspectorPreview(tool: $0)
             } lookMenu: { model.lookMenu() }

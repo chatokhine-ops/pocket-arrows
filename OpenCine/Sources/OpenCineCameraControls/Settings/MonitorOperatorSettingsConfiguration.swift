@@ -554,6 +554,8 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
     private(set) var voiceControl: MonitorVoicePreferences?
     /// The camera's own sounds, before the safety card on the Controls tab.
     private(set) var cameraSounds: CameraSoundControl?
+    private var hiddenTabs: Set<MonitorSettingsTab> = []
+    private var hiddenRows: Set<MonitorSettingsRow> = []
     /// Live streaming, last on the Sharing tab.
     private(set) var liveStream: LiveStreamCoordinator?
     /// Show RAW video, after the cache on the Storage tab.
@@ -573,6 +575,16 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
     public func withCameraPresets(_ presets: CameraSettingsPresetsModel?) -> Self {
         var copy = self
         copy.cameraPresets = presets
+        return copy
+    }
+
+    /// Only what a one-person concert shoot needs: no sharing, accounts, joystick, game controller,
+    /// teleprompter, voice or desk color work.
+    public func concertOnly() -> Self {
+        var copy = self
+        copy.hiddenTabs = [.assist, .sharing]
+        copy.hiddenRows = [.linkHealth, .linkSpeed, .processing, .cameraPresets, .voiceControl, .gyro, .teleprompter,
+            .gimbal, .joystick, .controller, .monitorPresets, .hdrPanel, .gyroLogs, .account, .rawVideo, .language]
         return copy
     }
 
@@ -741,12 +753,16 @@ public struct MonitorOperatorSettingsConfiguration<Looks: MonitorLookProvider> {
 
     /// Stable order; a tab is left out only when its whole optional domain is absent.
     func tabs(library: Bool) -> [MonitorSettingsTab] {
-        MonitorSettingsTab.allCases.filter { !rows($0, library: library).isEmpty }
+        MonitorSettingsTab.allCases.filter { !hiddenTabs.contains($0) && !rows($0, library: library).isEmpty }
     }
 
     /// The rows `tab` shows, in order. `library` says whether the screen has a media library
     /// for the published originals-caching form.
     func rows(_ tab: MonitorSettingsTab, library: Bool) -> [MonitorSettingsRow] {
+        allRows(tab, library: library).filter { !hiddenRows.contains($0) }
+    }
+
+    private func allRows(_ tab: MonitorSettingsTab, library: Bool) -> [MonitorSettingsRow] {
         switch tab {
         case .link:
             return [.linkHealth, .connection] + (link.linkSpeed == nil ? [] : [.linkSpeed])

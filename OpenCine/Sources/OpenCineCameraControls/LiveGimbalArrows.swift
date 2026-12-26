@@ -79,6 +79,14 @@
         }
     }
 
+    /// Every panel the operator dragged goes back to its own place.
+    public enum MovablePanels {
+        @MainActor public static func resetPlaces() {
+            let store = UserDefaults.standard
+            for key in store.dictionaryRepresentation().keys where key.hasPrefix("MovablePanel.") { store.removeObject(forKey: key) }
+        }
+    }
+
     /// Lets the operator drag a panel anywhere on the screen by its handle. The place is kept
     /// separately for portrait and landscape.
     struct MovablePanel<Content: View>: View {
@@ -240,10 +248,11 @@
 
     /// TURN SPEED and ZOOM SPEED, chosen before a move, and the two zoom keys.
     struct LiveMoveSpeedPanel<Host: LiveChromeHost & GimbalArrowHost, Palette: LiveChromePalette>: View {
-        /// Upright the keys take two rows, so the panel fits between the open tool palette and the
-        /// arrows and covers neither.
+        /// Top to bottom by how often a hand needs them: the whole-body moves, how fast to turn, how
+        /// fast to zoom, and under the thumb the two large zoom keys. Upright the panel fits between
+        /// the open tool palette and the arrows and covers neither.
         static func size(tall: Bool) -> CGSize {
-            tall ? CGSize(width: 171, height: 166) : CGSize(width: 232, height: 124)
+            tall ? CGSize(width: 171, height: 182) : CGSize(width: 226, height: 136)
         }
         let host: Host
         let tall: Bool
@@ -258,15 +267,21 @@
 
         var body: some View {
             VStack(alignment: .trailing, spacing: 6) {
-                row("TURN SPEED", $turnSpeed)
-                if showsZoom { row("ZOOM SPEED", $zoomSpeed) }
                 if tall {
-                    if showsZoom { HStack(spacing: 6) { zoomKeys } }
-                    HStack(spacing: 6) { bodyKeys }
+                    HStack(spacing: 6) { turnAround; recenter }
+                    row("TURN", $turnSpeed)
+                    if showsZoom { row("ZOOM", $zoomSpeed) }
                 } else {
+                    HStack(spacing: 6) { row("TURN", $turnSpeed); turnAround }
                     HStack(spacing: 6) {
-                        if showsZoom { zoomKeys }
-                        bodyKeys
+                        if showsZoom { row("ZOOM", $zoomSpeed) } else { Spacer(minLength: 0) }
+                        recenter
+                    }
+                }
+                if showsZoom {
+                    HStack(spacing: 6) {
+                        zoomKey("minus", "Zoom out", zoomIn: false)
+                        zoomKey("plus", "Zoom in", zoomIn: true)
                     }
                 }
             }
@@ -277,26 +292,15 @@
             .onDisappear { endZoom() }
         }
 
-        @ViewBuilder private var zoomKeys: some View {
-            zoomKey("minus", "Zoom out", zoomIn: false)
-            zoomKey("plus", "Zoom in", zoomIn: true)
-        }
-
-        @ViewBuilder private var bodyKeys: some View {
-            if showsZoom {
-                Button { endZoom(); GimbalMoveOwner.stopAll(); host.cycleZoom(to: 1) } label: {
-                    Text(verbatim: "1×")
-                        .font(.system(size: 15, weight: .bold)).foregroundStyle(Palette.text)
-                        .frame(maxWidth: tall ? .infinity : 38).frame(height: 36)
-                        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
-                }
-                .buttonStyle(.plain).accessibilityLabel(Text(verbatim: "Zoom to 1×"))
-            }
-            // Whole-body moves by the camera itself. While recording each takes a longer press,
-            // so a stray touch cannot spoil the shot.
+        // Whole-body moves by the camera itself. While recording each takes a longer press, so a
+        // stray touch cannot spoil the shot.
+        private var turnAround: some View {
             bodyMove("Turn around 180°", hint: "Recording: hold to turn around") {
                 Text(verbatim: "180°").font(.system(size: 13, weight: .bold))
             } move: { host.flipGimbal() }
+        }
+
+        private var recenter: some View {
             bodyMove("Recenter", hint: "Recording: hold to recenter") {
                 Image(systemName: "scope").font(.system(size: 16, weight: .bold))
             } move: { host.performGimbalDoubleTap() }
@@ -313,7 +317,7 @@
             } label: {
                 label()
                     .foregroundStyle(Palette.text)
-                    .frame(maxWidth: tall ? .infinity : 42).frame(height: 36)
+                    .frame(maxWidth: tall ? .infinity : 46).frame(height: tall ? 36 : 32)
                     .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
             }
             .buttonStyle(.plain)
@@ -328,7 +332,7 @@
         private func row(_ title: String, _ value: Binding<Int>) -> some View {
             HStack(spacing: 4) {
                 Text(verbatim: title)
-                    .font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
+                    .font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.8)
                     .foregroundStyle(Palette.text)
                     .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                     .contentShape(Rectangle())
@@ -374,7 +378,7 @@
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(down ? Palette.onAccent : Palette.text)
-                    .frame(maxWidth: .infinity).frame(height: 36)
+                    .frame(maxWidth: .infinity).frame(height: 52)
                     .background(
                         down ? AnyShapeStyle(Palette.accent) : AnyShapeStyle(Color.white.opacity(0.14)),
                         in: RoundedRectangle(cornerRadius: 7))

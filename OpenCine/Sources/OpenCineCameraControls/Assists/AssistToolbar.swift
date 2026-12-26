@@ -30,6 +30,12 @@
 
         public static var toolbarCases: [MonitorAssistSelection] { toolbarGroups.flatMap { $0 } }
 
+        /// What helps to film a concert, and no more: sharpness, light, the level and the grid. The
+        /// other tools are for lens adapters, filters and color work at a desk.
+        public static let concertCases: [MonitorAssistSelection] = [
+            .zebra, .peaking, .falseColor, .histogram, .parade, .level, .grid,
+        ]
+
         /// View Assist settings list: the same cinema set as the bar, plus AUDIO.
         public static var settingsCases: [MonitorAssistSelection] {
             toolbarCases + [.audioMeters]

@@ -12,7 +12,7 @@
         static var width: CGFloat { 60 }
         /// Long enough for a thumb; in landscape as long as the screen lets it.
         static func height(in viewport: CGSize) -> CGFloat {
-            viewport.height > viewport.width ? 290 : max(180, min(290, viewport.height - 90))
+            viewport.height > viewport.width ? 280 : max(180, min(290, viewport.height - 90))
         }
 
         private enum Start: Equatable {

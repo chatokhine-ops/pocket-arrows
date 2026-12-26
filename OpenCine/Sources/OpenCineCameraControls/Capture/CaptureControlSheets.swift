@@ -227,7 +227,6 @@
                         }
                     } else {
                         content
-                        if [.wb, .audio].contains(sheet), !modeTabs.isEmpty { modeBar }
                     }
                 }.disabled(!controlsEnabled)
             }
@@ -430,32 +429,10 @@
             case .iso, .shutter, .exposure:
                 exposureCard
             case .wb:
-                if selectedMode == 0 {
-                    let awbLocked = host.autoWhiteBalanceLocked
-                    choiceDrum(
-                        CaptureLists.whiteBalanceModeLabels(
-                            offersLock: awbLocked || host.canLockAutoWhiteBalance),
-                        selected: CaptureLists.whiteBalanceModeSelection(
-                            host.displayStatus.whiteBalance, awbLocked: awbLocked)
-                    ) { label in
-                        if label == CaptureLists.awbLock {
-                            host.commit(.autoWhiteBalanceLock, from: .sheet(commonField))
-                        } else if label == WhiteBalanceMode.auto.label {
-                            host.commit(.whiteBalanceAuto, from: .sheet(commonField))
-                        } else {
-                            host.commit(
-                                .whiteBalanceCustom(kelvin: currentKelvin, tint: currentTint),
-                                from: .sheet(commonField))
-                        }
-                    }
-                } else if selectedMode == 1 {
-                    commonDrum(.whiteBalance)
-                } else {
-                    tintPad
-                }
+                whiteBalanceCard
             case .focus:
                 if host.controlCapabilities.focus.isOffered {
-                    focusRows
+                    focusCard
                 }
             case .aperture:
                 if host.controlCapabilities.iris.isOffered {
@@ -471,9 +448,76 @@
                     }
                 }
             case .audio:
-                audioBody
+                audioCard
             case .resolution, .color, .mode:
                 videoCard
+            }
+        }
+
+        /// Auto, or a color temperature of the operator's own.
+        private var whiteBalanceCard: some View {
+            let locked = host.autoWhiteBalanceLocked
+            let manual = host.displayStatus.whiteBalance?.mode == .custom && !locked
+            return VStack(alignment: .leading, spacing: 8) {
+                MonitorChoiceRow("MODE",
+                    CaptureLists.whiteBalanceModeLabels(offersLock: locked || host.canLockAutoWhiteBalance),
+                    selected: CaptureLists.whiteBalanceModeSelection(host.displayStatus.whiteBalance, awbLocked: locked),
+                    enabled: canApplyDrum, title: { $0 }
+                ) { label in
+                    hapticTick()
+                    if label == CaptureLists.awbLock {
+                        host.commit(.autoWhiteBalanceLock, from: .sheet(commonField))
+                    } else if label == WhiteBalanceMode.auto.label {
+                        host.commit(.whiteBalanceAuto, from: .sheet(commonField))
+                    } else {
+                        host.commit(.whiteBalanceCustom(kelvin: currentKelvin, tint: currentTint), from: .sheet(commonField))
+                    }
+                }
+                if manual {
+                    MonitorChoiceRow("KELVIN", Set([2800, 3200, 4000, 4500, 5000, 5600, 6500, 7500, currentKelvin]).sorted(),
+                        selected: currentKelvin, enabled: canApplyDrum, perLine: 5, title: { "\($0)" }
+                    ) {
+                        hapticTick()
+                        host.commit(.whiteBalanceCustom(kelvin: $0, tint: currentTint), from: .sheet(commonField))
+                    }
+                    MonitorChoiceRow("TINT", Set([-40, -20, 0, 20, 40, currentTint]).sorted(),
+                        selected: currentTint, enabled: canApplyDrum, perLine: 6, title: { $0 > 0 ? "+\($0)" : "\($0)" }
+                    ) {
+                        hapticTick()
+                        host.commit(.whiteBalanceCustom(kelvin: currentKelvin, tint: $0), from: .sheet(commonField))
+                    }
+                }
+            }
+        }
+
+        private var focusCard: some View {
+            let selected = CaptureLists.focusOption(from: host.cameraStatus)
+            return VStack(alignment: .leading, spacing: 8) {
+                MonitorChoiceRow("MODE", host.focusOptions, selected: selected, enabled: canApplyDrum, title: \.chip) {
+                    hapticTick()
+                    host.commit(.focus($0, label: $0.chip), from: .sheet(commonField))
+                }
+                Text(CaptureLists.focusHelp(selected)).font(MonitorTheme.font(11)).foregroundStyle(MonitorTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        /// The camera's sound recording: every setting is a row.
+        private var audioCard: some View {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(host.audioService?.fields ?? []) { field in
+                    MonitorChoiceRow(field.title.uppercased(), field.choices, selected: field.observed,
+                        enabled: canApplyDrum && field.isEditable && host.audioService?.sourceID == audioSourceID,
+                        title: \.label
+                    ) { value in
+                        guard let current = host.audioService, current.sourceID == audioSourceID else { return }
+                        hapticTick()
+                        audioRefusal = current.commit(value) == .submitted ? nil : "The camera did not take it."
+                    }
+                }
+                if let audioRefusal {
+                    Text(audioRefusal).font(MonitorTheme.font(11)).foregroundStyle(MonitorTheme.muted)
+                }
             }
         }
 
@@ -483,7 +527,7 @@
             let status = host.cameraStatus
             let manual = status.expoMode == .manual && !host.autoExposureLocked
             return VStack(alignment: .leading, spacing: 8) {
-                MonitorChoiceRow("LIGHT", CaptureLists.exposureLabels(aeLocked: host.autoExposureLocked),
+                MonitorChoiceRow("MODE", CaptureLists.exposureLabels(aeLocked: host.autoExposureLocked),
                     selected: CaptureLists.exposureSelection(status.expoMode, aeLocked: host.autoExposureLocked),
                     enabled: canApplyDrum, title: { $0 }
                 ) { label in

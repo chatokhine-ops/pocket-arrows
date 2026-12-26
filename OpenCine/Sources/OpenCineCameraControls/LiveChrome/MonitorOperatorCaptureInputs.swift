@@ -46,10 +46,13 @@ extension MonitorOperatorCaptureInputs where Key == CaptureSheet, NativeIdentity
         let nativeISO = status.isoIndex == .auto && controls.nativeISO.ceiling == true
         let isoField = nativeISO ? nil : host.control.captureField(.iso, selection: selection)
         // The ISO drum stars the curve's native ISO whichever source owns it.
-        append(.iso, localized("ISO"), commonValue(.iso), field: isoField,
-            quickEnabled: nativeISO || isoField != nil, marked: CaptureLists.isoMarkedLabels(from: status))
         // One rule for the tile and its panel: the common program, else the native report.
         let automatic = host.control.snapshot?.exposureProgram.value == .automatic || status.expoMode == .auto
+        // In Auto the camera picks the ISO: a tile the operator cannot set there only fills the row.
+        if !automatic {
+            append(.iso, localized("ISO"), commonValue(.iso), field: isoField,
+                quickEnabled: nativeISO || isoField != nil, marked: CaptureLists.isoMarkedLabels(from: status))
+        }
         if automatic {
             append(.shutter, MonitorExposureReadout.autoEvCaption(shutterDenom: status.shutterDenom),
                 host.captureRouting.commonExposureCompensation ? commonValue(.exposureCompensation) : status.evComp?.label ?? "--",

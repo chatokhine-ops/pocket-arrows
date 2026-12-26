@@ -28,9 +28,9 @@ struct SettingsRootView: View {
         MonitorOperatorSettingsScreen(shell: model.shell, brand: "Mimono",
             preferences: OperatorPrefs.common, display: OperatorPrefs.display, assist: model.assist,
             library: model.session.mediaLibrary, operatorSession: model.operatorSession,
-            configuration: configuration.withCameraPresets(model.cameraPresets)
-                .withVoiceControl(MonitorVoiceControl.supported ? model.voiceControl.preferences : nil)
-                .withLiveStream(model.liveStream)
+            configuration: configuration
+                .withInterfaceLayout(nil, resetPositions: { MovablePanels.resetPlaces() })
+                .concertOnly()
                 .withCameraSounds(model.isLive ? model.session.cameraSounds : nil))
         .allowsHitTesting(!model.assist.teleprompterSettingsPresented)
         .accessibilityHidden(model.assist.teleprompterSettingsPresented)
