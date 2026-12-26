@@ -47,5 +47,7 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
 5. The wake-up fault (1) also happens after a visit to another app.
 6. AUDIO: Spatial shows only when the connected camera can record it (agreed with the operator): not on the Pocket 3; keep it for the Pocket 4 family and any other model that has it.
 7. AUDIO: neither Off nor On is lit for WIND. The camera's byte @2 of the audio settings is a value the app does not know, and it then shows nothing. All known On values carry bit 0x02 and Off (18) does not: read that bit, log the raw byte. Write only values seen from a camera.
+8. AUDIO: VOCAL is a Pocket 4 and 4P function; the Pocket 3 does not answer parameter 0x4C. Show it, like Spatial, by camera model.
+9. AUDIO: DIRECTION is not lit either, though the Pocket 3 has the function. Same source as WIND (7): either the answer to `0x02/0xA0` never arrives or its byte @2 is unknown. Log the answer first. Also, choosing a direction switches wind reduction on.
 
 Still to check: the GIMBAL card, video export, the Hotspot set-up.
