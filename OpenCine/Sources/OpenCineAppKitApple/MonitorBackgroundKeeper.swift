@@ -8,10 +8,26 @@
     /// the phone goes on.
     @MainActor public final class MonitorBackgroundKeeper {
         private var player: AVAudioPlayer?
+        /// Looks after the sound while the app is off the screen: a call, or an app that takes the
+        /// sound for itself, stops the player, and without it iOS suspends this app.
+        private var watch: Task<Void, Never>?
+        /// The app's journal.
+        public static var journal: (String) -> Void = { _ in }
         public init() {}
 
         public func update(live: Bool, active: Bool) {
-            if live, !active { start() } else { stop() }
+            guard live, !active else { return stop() }
+            start()
+            guard watch == nil else { return }
+            Self.journal("background: sound playing=\(player?.isPlaying == true ? 1 : 0)")
+            watch = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                    guard let self, self.player?.isPlaying != true else { continue }
+                    self.start()
+                    Self.journal("background: sound had stopped, playing=\(self.player?.isPlaying == true ? 1 : 0)")
+                }
+            }
         }
 
         private func start() {
@@ -26,13 +42,16 @@
                 let next = try player ?? AVAudioPlayer(data: Self.silence, fileTypeHint: AVFileType.wav.rawValue)
                 next.numberOfLoops = -1
                 player = next
-                if !next.play() { MonitorAudioSession.heldOpen = false }
+                if !next.play() { player = nil }
             } catch {
-                MonitorAudioSession.heldOpen = false
+                player = nil
+                Self.journal("background: no sound, \(error.localizedDescription)")
             }
         }
 
         private func stop() {
+            watch?.cancel()
+            watch = nil
             MonitorAudioSession.heldOpen = false
             player?.stop()
             player = nil

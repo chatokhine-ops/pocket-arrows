@@ -1224,6 +1224,7 @@ struct LinkExperience: View {
         .background(StartupColors.background.ignoresSafeArea())
         .foregroundStyle(StartupColors.ink)
         .onAppear {
+            MonitorBackgroundKeeper.journal = { ControlLiveLog.line($0) }
             #if targetEnvironment(simulator)
                 switch MonitorUIReview.state {
                 case "add-setup": reviewAddSetup = model.savedCameras.first
