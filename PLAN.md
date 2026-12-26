@@ -30,3 +30,7 @@ Power off from the phone (wanted 2026-12-26, waits for the command):
 - Holding the record key keeps opening the shooting modes; after 5 s in all it asks "Turn the camera off?".
 - Never while recording. No power command for the Pocket 3 is known; capture it from Mimo if Mimo has
   such a key. Never guess one.
+
+Camera sounds from the phone (wanted 2026-12-26, waits for the command):
+- One "Camera sounds" switch in the camera settings. No command is known for the Pocket 3; capture it
+  from Mimo together with power off, if Mimo has them.
