@@ -46,5 +46,6 @@ Confirmed on the camera: positions, tools not overlapping upright, zoom hold and
    Measured on the camera, same light: the lock set 4000 K and the white turned blue; 4500 K was still blue; 5000 K looked like Auto. So the Kelvin read from Auto (byte @5 of `cam_image_effect`) is about 1000 K low here. Tint is live in Auto (+9, later +8, untouched) and is carried over. One light only, by eye: log the raw bytes, and let the lock compare the picture's red to blue before and after and correct the Kelvin.
 5. The wake-up fault (1) also happens after a visit to another app.
 6. AUDIO: Spatial shows only when the connected camera can record it (agreed with the operator): not on the Pocket 3; keep it for the Pocket 4 family and any other model that has it.
+7. AUDIO: neither Off nor On is lit for WIND. The camera's byte @2 of the audio settings is a value the app does not know, and it then shows nothing. All known On values carry bit 0x02 and Off (18) does not: read that bit, log the raw byte. Write only values seen from a camera.
 
-Still to check: the AUDIO and GIMBAL cards, video export, the Hotspot set-up.
+Still to check: the GIMBAL card, video export, the Hotspot set-up.
