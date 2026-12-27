@@ -1126,6 +1126,10 @@
         /// Keeping only session/seq left the camera sending to the retired port.
         /// Reuse the normal handshake/register/subscribe chain and a ready TCP poke;
         /// the caller owns exactly one live enable after this succeeds.
+        /// Out of sight there is time to let the camera stop its picture first.
+        static let quietReason = DjiApplePictureRecovery.backgroundReason
+        static let quietTime: Duration = .seconds(10)
+
         public func rebuildUDP(reason: String) async throws {
             if closed || rebuilding { return }
             rebuilding = true
@@ -1139,6 +1143,15 @@
             ackTimer = nil
             discardUDP()
             do {
+                if reason == Self.quietReason {
+                    // A camera whose picture is still running lets a new session join it without a
+                    // keyframe (27 Dec 2026, twice), and that picture cannot be decoded. One that
+                    // had stopped its picture starts it anew with a keyframe at once (26 Dec, twice).
+                    // It stops about 10 s after it last heard the app.
+                    try await Task.sleep(for: Self.quietTime)
+                    try throwIfClosed()
+                    host.journal("datalink: quiet for \(Self.quietTime), the camera has stopped its picture")
+                }
                 try await open()
                 try throwIfClosed()
             } catch {

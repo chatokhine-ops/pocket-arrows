@@ -58,9 +58,10 @@ open class MonitorLiveVideoRuntime {
     public private(set) var pausedForBackground = false
     private var replay: Task<Void, Never>?
     public var isReplaying: Bool { replay != nil }
-    /// About 95 s of a live view at 25 pictures a second.
-    package static let keptUnitLimit = 2400
-    package static let keptByteLimit = 64 << 20
+    /// About four minutes of a live view at 25 pictures a second. They replay in about 5 s, which
+    /// is still sooner than a new camera session.
+    package static let keptUnitLimit = 6000
+    package static let keptByteLimit = 160 << 20
     /// Whether the kept pictures reach back to a random access without a gap.
     public var keepsPicture: Bool { keptIntact }
     /// Last accepted IRAP. Tells the source recovery policy an enable was already answered.
@@ -833,6 +834,7 @@ open class MonitorLiveVideoRuntime {
         if hasIDR {
             dropKeptUnits()
             keptIntact = true
+            configuration.assists.journal("decoder: keyframe bytes=\(unit.count) offScreen=\(pausedForBackground ? 1 : 0)")
         }
         guard keptIntact else { return }
         keptUnits.append(unit)
