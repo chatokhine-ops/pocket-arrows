@@ -58,12 +58,30 @@ open class MonitorLiveVideoRuntime {
     public private(set) var pausedForBackground = false
     private var replay: Task<Void, Never>?
     public var isReplaying: Bool { replay != nil }
-    /// About four minutes of a live view at 25 pictures a second. They replay in about 5 s, which
-    /// is still sooner than a new camera session.
-    package static let keptUnitLimit = 6000
-    package static let keptByteLimit = 160 << 20
-    /// Whether the kept pictures reach back to a random access without a gap.
-    public var keepsPicture: Bool { keptIntact }
+    /// About 95 s of a live view at 25 pictures a second.
+    package static let keptUnitLimit = 2400
+    package static let keptByteLimit = 64 << 20
+    /// The last picture that came out of the native decoder. Together with the compressed ones
+    /// since then it goes on in a new decoder, however long ago the keyframe was.
+    private struct LastPicture {
+        var sequence: UInt64 = 0
+        var buffer: CVPixelBuffer?
+        /// A failure after it: what comes out later is not this picture's sequel.
+        var closed = false
+    }
+    nonisolated private let lastPicture = OSAllocatedUnfairLock(uncheckedState: LastPicture())
+    /// The compressed pictures from the last decoded one on, `sequence` once submitted.
+    private var tail: [(sequence: UInt64?, unit: [UInt8])] = []
+    private var tailBytes = 0
+    /// The replay from the keyframe fills the tail itself.
+    private var replaysFromKeyframe = false
+    /// About four minutes off the screen. They replay in about 5 s.
+    package static let tailUnitLimit = 6000
+    package static let tailByteLimit = 160 << 20
+    /// The decoder went on from a picture of ours: the camera's pictures are counted from it.
+    private var renumbering: AvcPictureSeed?
+    /// Whether the picture can come back without a new keyframe from the camera.
+    public var keepsPicture: Bool { keptIntact || pictureSeed() != nil }
     /// Last accepted IRAP. Tells the source recovery policy an enable was already answered.
     public private(set) var lastIrapAt: Date?
     /// VT submission order. A late failure callback for a picture submitted before the last
@@ -325,7 +343,7 @@ open class MonitorLiveVideoRuntime {
     private var lastOverlayFeed = false
     private var lastReplacesIdentity = false
     /// Last VT / assist source. LUT-off enqueues this on the layer so the canvas never goes black.
-    private var lastDecodedBuffer: CVPixelBuffer?
+    private(set) var lastDecodedBuffer: CVPixelBuffer?
     /// Passive chrome input. Never starts VT, requests an IDR, or changes the
     /// display owner; a compressed-layer-only session uses the public fallback.
     public var backdropSource: CVPixelBuffer? {
@@ -632,6 +650,7 @@ open class MonitorLiveVideoRuntime {
             ? slices.contains { !$0.isEmpty && Avc.nalType($0[0]) == Avc.idr }
             : slices.contains { !$0.isEmpty && Hevc.isIRAP(Hevc.nalType($0[0])) }
         keep(accessUnit, hasIDR: hasIDR)
+        if !slices.isEmpty, replay == nil || !replaysFromKeyframe { keepTail(accessUnit, hasIDR: hasIDR) }
         // Off the screen there is no decoder to feed; during a replay this unit waits its turn.
         if pausedForBackground || replay != nil { return false }
         if pendingParameterChangeEnable {
@@ -648,7 +667,12 @@ open class MonitorLiveVideoRuntime {
         guard
             !slices.isEmpty && (!awaitingIDR || hasIDR)
         else { return false }
-        guard let format = vt.format, let sample = vt.makeCompressedSample(slices, format: format),
+        if hasIDR { renumbering = nil }
+        guard let counted = renumbered(slices) else {
+            noteCompressedDiscontinuity()
+            return false
+        }
+        guard let format = vt.format, let sample = vt.makeCompressedSample(counted, format: format),
             VideoToolboxDecoder.isPresentable(sample)
         else { return false }
         if hasIDR {
@@ -672,6 +696,7 @@ open class MonitorLiveVideoRuntime {
             // Do not fall through to HEVC enqueue  -  that dual-decodes and can
             // fail the layer to black when presentProcessed misses one AU.
             submissionSequence &+= 1
+            if !tail.isEmpty { tail[tail.count - 1].sequence = submissionSequence }
             // Ages describe the moment before this unit, so an IRAP reports the previous one.
             let unit = FeedIncidentDecodeErrorContext(
                 status: 0, nalTypes: unitTypes, accessUnitBytes: accessUnit.count,
@@ -834,7 +859,7 @@ open class MonitorLiveVideoRuntime {
         if hasIDR {
             dropKeptUnits()
             keptIntact = true
-            configuration.assists.journal("decoder: keyframe bytes=\(unit.count) offScreen=\(pausedForBackground ? 1 : 0)")
+            configuration.assists.journal("decoder: keyframe codec=\(liveCodec == .avc ? "avc" : "hevc") bytes=\(unit.count) offScreen=\(pausedForBackground ? 1 : 0)")
         }
         guard keptIntact else { return }
         keptUnits.append(unit)
@@ -845,7 +870,7 @@ open class MonitorLiveVideoRuntime {
         dropKeptUnits()
     }
 
-    private func dropKeptUnits() {
+    func dropKeptUnits() {
         replay?.cancel()
         replay = nil
         keptUnits.removeAll()
@@ -853,9 +878,156 @@ open class MonitorLiveVideoRuntime {
         keptIntact = false
     }
 
+    private func keepTail(_ unit: [UInt8], hasIDR: Bool) {
+        if hasIDR { dropTail() }
+        tail.append((nil, unit))
+        tailBytes += unit.count
+        let shown = lastPicture.withLockUnchecked { $0.sequence }
+        if replay == nil, shown > 0, let at = tail.firstIndex(where: { $0.sequence == shown }), at > 0 {
+            tailBytes -= tail[..<at].reduce(0) { $0 + $1.unit.count }
+            tail.removeFirst(at)
+        }
+        if replay == nil, tail.count > Self.tailUnitLimit || tailBytes > Self.tailByteLimit { dropTail() }
+    }
+
+    private func dropTail() {
+        tail.removeAll()
+        tailBytes = 0
+        lastPicture.withLockUnchecked { $0 = LastPicture() }
+    }
+
+    nonisolated private func noteLastPicture(_ buffer: CVPixelBuffer?, sequence: UInt64) {
+        lastPicture.withLockUnchecked {
+            guard !$0.closed else { return }
+            if let buffer {
+                if sequence > $0.sequence { $0 = LastPicture(sequence: sequence, buffer: buffer) }
+            } else if sequence > $0.sequence {
+                $0.closed = true
+            }
+        }
+    }
+
+    /// H.264 only, and only while the last picture and all that followed it are at hand.
+    private func pictureSeed() -> (seed: AvcPictureSeed, buffer: CVPixelBuffer, at: Int)? {
+        let last = lastPicture.withLockUnchecked { $0 }
+        guard liveCodec == .avc, let sps, let pps, let buffer = last.buffer,
+            let at = tail.firstIndex(where: { $0.sequence == last.sequence }),
+            let slice = Hevc.nalUnits(tail[at].unit).first(where: { $0.first.map { Avc.isVCL(Avc.nalType($0)) } == true }),
+            let seed = AvcPictureSeed(sps: sps, pps: pps, slice: slice)
+        else { return nil }
+        return (seed, buffer, at)
+    }
+
+    private func renumbered(_ slices: [[UInt8]]) -> [[UInt8]]? {
+        guard let renumbering else { return slices }
+        var out: [[UInt8]] = []
+        for slice in slices {
+            guard let next = renumbering.renumbered(slice) else { return nil }
+            out.append(next)
+        }
+        return out
+    }
+
+    /// The decoded samples the way the stream has them: whole macroblocks, the stream's range.
+    private static func samples(_ buffer: CVPixelBuffer, for seed: AvcPictureSeed) -> (luma: [UInt8], chroma: [UInt8])? {
+        let kind = CVPixelBufferGetPixelFormatType(buffer)
+        guard kind == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || kind == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        else { return nil }
+        let width = CVPixelBufferGetWidth(buffer), height = CVPixelBufferGetHeight(buffer)
+        guard width <= seed.width, height <= seed.height, seed.width - width < 16, seed.height - height < 16,
+            width % 2 == 0, height % 2 == 0,
+            CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess
+        else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let expands = seed.fullRange && kind == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        func plane(_ index: Int, rows: Int, of all: Int, step: Int) -> [UInt8]? {
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, index)?.assumingMemoryBound(to: UInt8.self)
+            else { return nil }
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, index)
+            var table = (0...255).map { UInt8($0) }
+            if expands {
+                table = (0...255).map { value in
+                    let wide = index == 0 ? Double(value - 16) * 255 / 219 : Double(value - 128) * 255 / 224 + 128
+                    return UInt8(min(255, max(0, wide.rounded())))
+                }
+            }
+            var out: [UInt8] = []
+            out.reserveCapacity(seed.width * all)
+            for y in 0..<all {
+                let row = UnsafeBufferPointer(start: base + min(y, rows - 1) * stride, count: width)
+                if expands { out.append(contentsOf: row.lazy.map { table[Int($0)] }) } else { out.append(contentsOf: row) }
+                for _ in width..<seed.width { out.append(out[out.count - step]) }
+            }
+            return out
+        }
+        guard let luma = plane(0, rows: height, of: seed.height, step: 1),
+            let chroma = plane(1, rows: height / 2, of: seed.height / 2, step: 2)
+        else { return nil }
+        return (luma, chroma)
+    }
+
+    /// Goes on from the last decoded picture: it opens the new decoder, and the pictures that
+    /// came since then follow it.
+    private func resumeFromLastPicture() -> Bool {
+        let began = ProcessInfo.processInfo.systemUptime
+        guard let (seed, buffer, at) = pictureSeed(), let samples = Self.samples(buffer, for: seed),
+            let intra = seed.intraPicture(luma: samples.luma, chroma: samples.chroma), let format = vt.format,
+            let sample = vt.makeCompressedSample([intra], format: format)
+        else { return false }
+        tailBytes -= tail[..<at].reduce(0) { $0 + $1.unit.count }
+        tail.removeFirst(at)
+        rebuildVT(force: true)
+        guard vt.session != nil, !vt.sessionFailed else { return false }
+        let source = sourceToken, generation = vt.fence.generation
+        submissionSequence &+= 1
+        lastIrapSubmission = submissionSequence
+        tail[0].sequence = submissionSequence
+        // The picture itself stays at hand until the new decoder gives out its own.
+        lastPicture.withLockUnchecked { $0 = LastPicture(sequence: submissionSequence, buffer: buffer) }
+        guard presentProcessed(sample, source: source, sequence: submissionSequence,
+            unit: .init(status: 0, nalTypes: [Avc.idr], accessUnitBytes: intra.count, irapAge: nil,
+                parameterSetChangeAge: nil, inputHz: 0))
+        else { return false }
+        renumbering = seed
+        replaysFromKeyframe = false
+        configuration.assists.journal("decoder: goes on from its last picture, \(tail.count - 1) since")
+        replay = Task { @MainActor [weak self] in
+            var next = 1
+            while let self, !Task.isCancelled, next < self.tail.count {
+                guard self.accepts(source, generation: generation), !self.vt.sessionFailed else {
+                    return self.failReplay()
+                }
+                let end = min(next + 24, self.tail.count)
+                while next < end {
+                    let shows = self.tail.count - next <= 2
+                    guard self.replayUnit(self.tail[next].unit, shows: shows, source: source) else {
+                        return self.failReplay()
+                    }
+                    self.tail[next].sequence = self.submissionSequence
+                    next += 1
+                }
+                do { try await Task.sleep(for: .milliseconds(1)) } catch { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.finishReplay(next - 1, began: began)
+        }
+        return true
+    }
+
+    private func finishReplay(_ count: Int, began: TimeInterval) {
+        replay = nil
+        hasSubmittedRandomAccess = true
+        referenceRecoveryNeeded = false
+        awaitingIDR = false
+        lastIrapAt = Date()
+        let ms = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+        configuration.assists.journal("decoder: replayed \(count) kept pictures in \(ms) ms")
+    }
+
     /// The app left the screen. False when the display layer decodes: nothing is kept then.
     public func pauseForBackground() -> Bool {
         guard sourceToken != nil, shouldStartVT else { return false }
+        if replay != nil, replaysFromKeyframe { dropTail() }
         replay?.cancel()
         replay = nil
         pausedForBackground = true
@@ -871,6 +1043,7 @@ open class MonitorLiveVideoRuntime {
             displayLayer.flush()
         }
         guard keptIntact, !keptUnits.isEmpty, vt.format != nil else {
+            if resumeFromLastPicture() { return true }
             // The pictures that came meanwhile were not decoded: what follows has no reference.
             referenceRecoveryNeeded = true
             hasSubmittedRandomAccess = false
@@ -887,6 +1060,9 @@ open class MonitorLiveVideoRuntime {
         let source = sourceToken
         let generation = vt.fence.generation
         lastIrapSubmission = submissionSequence
+        renumbering = nil
+        dropTail()
+        replaysFromKeyframe = true
         replay = Task { @MainActor [weak self] in
             var next = 0
             while let self, !Task.isCancelled, self.keptIntact, next < self.keptUnits.count {
@@ -899,26 +1075,24 @@ open class MonitorLiveVideoRuntime {
                     guard self.replayUnit(self.keptUnits[next], shows: shows, source: source) else {
                         return self.failReplay()
                     }
+                    // Only what comes out of the decoder from here on can be gone on from.
+                    if shows || !self.tail.isEmpty {
+                        self.tail.append((self.submissionSequence, self.keptUnits[next]))
+                        self.tailBytes += self.keptUnits[next].count
+                    }
                     next += 1
                 }
                 // Lets the screen draw and new units join the end.
                 do { try await Task.sleep(for: .milliseconds(1)) } catch { return }
             }
             guard let self, !Task.isCancelled, self.keptIntact else { return }
-            self.replay = nil
-            self.hasSubmittedRandomAccess = true
-            self.referenceRecoveryNeeded = false
-            self.awaitingIDR = false
-            self.lastIrapAt = Date()
-            let ms = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
-            self.configuration.assists.journal("decoder: replayed \(next) kept pictures in \(ms) ms")
+            self.finishReplay(next, began: started)
         }
         return true
     }
 
     private func failReplay() {
         configuration.assists.journal("decoder: replay of kept pictures failed")
-        dropKeptUnits()
         noteCompressedDiscontinuity()
         referenceRecoveryNeeded = true
     }
@@ -931,7 +1105,10 @@ open class MonitorLiveVideoRuntime {
         }
         // A unit of parameter sets alone carries no picture.
         guard !slices.isEmpty else { return true }
-        guard let format = vt.format, let sample = vt.makeCompressedSample(slices, format: format) else { return false }
+        if avc, slices.contains(where: { Avc.nalType($0[0]) == Avc.idr }) { renumbering = nil }
+        guard let counted = renumbered(slices), let format = vt.format,
+            let sample = vt.makeCompressedSample(counted, format: format)
+        else { return false }
         submissionSequence &+= 1
         if shows {
             return presentProcessed(sample, source: source, sequence: submissionSequence,
@@ -959,6 +1136,8 @@ open class MonitorLiveVideoRuntime {
     open func reset() {
         guard sourceToken != nil else { return }
         dropKeptUnits()
+        dropTail()
+        renumbering = nil
         pausedForBackground = false
         sourceLifetime.withLock { $0.advance() }
         invalidateVT()
@@ -1024,6 +1203,7 @@ open class MonitorLiveVideoRuntime {
     /// The session may send a one-shot random-access request after this  -  never a 1 Hz re-enable loop.
     public func flushForRecovery() {
         dropKeptUnits()
+        dropTail()
         ownedProcessedFeed?.invalidatePendingPresents()
         if displayLayer.status == .failed || displayLayer.requiresFlushToResumeDecoding {
             displayLayer.flush()
@@ -1065,6 +1245,7 @@ open class MonitorLiveVideoRuntime {
     /// arbitrary frame. Retain the image and let the source recovery policy request an IRAP.
     public func noteCompressedDiscontinuity() {
         dropKeptUnits()
+        dropTail()
         referenceRecoveryNeeded = referenceRecoveryNeeded || hasSubmittedRandomAccess
         hasSubmittedRandomAccess = false
         beginIDRHold()
@@ -1462,8 +1643,9 @@ open class MonitorLiveVideoRuntime {
                 width: Int(next.width), height: Int(next.height))
             if next != previousSize {
                 // Raster changes are rare (format / screen flip); the size decides layout.
+                let sets = [sps, pps].map { ($0 ?? []).prefix(48).map { String(format: "%02x", $0) }.joined() }
                 configuration.assists.journal(
-                    "decoder: picture \(Int(next.width))x\(Int(next.height)) vertical=\(isVerticalPicture ? 1 : 0)"
+                    "decoder: picture \(Int(next.width))x\(Int(next.height)) vertical=\(isVerticalPicture ? 1 : 0) sps=\(sets[0]) pps=\(sets[1])"
                 )
                 onPictureSizeChanged?()
             }
@@ -1699,6 +1881,7 @@ open class MonitorLiveVideoRuntime {
             guard let self else { return }
             switch output {
             case .failed(let status, let infoFlags):
+                if status != noErr { self.noteLastPicture(nil, sequence: sequence) }
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.noteNativeFailure(
@@ -1714,7 +1897,10 @@ open class MonitorLiveVideoRuntime {
                 self.configuration.decodeEvent(.decoded)
                 self.pipelineMetrics.decoded(
                     at: ProcessInfo.processInfo.systemUptime, submittedAt: submittedAt)
-                if let buffer = lease.pixelBuffer { self.vt.logFirstOutput(buffer) }
+                if let buffer = lease.pixelBuffer {
+                    self.vt.logFirstOutput(buffer)
+                    self.noteLastPicture(buffer, sequence: sequence)
+                }
                 self.submitDecodedFrame(lease, policy: policy, transfer: transfer, source: source)
             }
         }

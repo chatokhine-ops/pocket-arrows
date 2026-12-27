@@ -496,7 +496,10 @@ public enum MediaManifest {
             + ".scr"
         let handle: UInt32 = hasMarker ? u32(bytes, head) : 0
         let size: UInt64 = {
-            if isVideo, hasMarker, head >= 4 { return UInt64(u32(bytes, head - 4)) }
+            if isVideo, hasMarker, head >= 4 {
+                let short = UInt64(u32(bytes, head - 4))
+                return short > 0 ? short : largeSize(bytes, lo: lo, hi: selfPos) ?? 0
+            }
             return photoSize
         }()
         let fps = isVideo && hasMarker ? fpsInRange(bytes, start: head, end: hi) : nil
@@ -577,6 +580,20 @@ public enum MediaManifest {
     private static func resolutionForIndex(_ code: Int) -> String? {
         guard let raw = UInt8(exactly: code), let size = DJIRecordingObservations.dimensions(raw) else { return nil }
         return "\(size.width)x\(size.height)"
+    }
+
+    /// A file over 4 GB has 0 in the 32-bit size. Its size stands before the name as
+    /// `14` + `u64-LE` + `13 00 0d` (4 of 34 clips in the capture, each 89 to 112 Mbit/s with it).
+    private static func largeSize(_ bytes: [UInt8], lo: Int, hi: Int) -> UInt64? {
+        var i = max(0, lo)
+        while i + 12 <= min(hi, bytes.count) {
+            if bytes[i] == 0x14, bytes[i + 9] == 0x13, bytes[i + 10] == 0, bytes[i + 11] == 0x0D {
+                let size = UInt64(u32(bytes, i + 1)) | UInt64(u32(bytes, i + 5)) << 32
+                if size > UInt64(UInt32.max), size < 1 << 42 { return size }
+            }
+            i += 1
+        }
+        return nil
     }
 
     private static func fpsInRange(_ bytes: [UInt8], start: Int, end: Int) -> Int? {

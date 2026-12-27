@@ -40,6 +40,12 @@ import Testing
         #expect(second.durationSeconds == 1551)
     }
 
+    @Test func aFileOverFourGigabytesHasItsSize() {
+        let files = MediaManifest.decode(fixture)
+        #expect(files[1].sizeBytes == 17_204_482_568)
+        #expect(files.allSatisfy { $0.sizeBytes > 0 })
+    }
+
     @Test func handleFitIsNanoGeometry() {
         let files = MediaManifest.decode(fixture)
         let withCmd = files.filter { $0.cmdHandle != 0 }

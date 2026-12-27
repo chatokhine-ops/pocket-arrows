@@ -38,7 +38,7 @@
             let trailing = min(layout.viewport.width - layout.safeArea.trailing, layout.onFeed.maxX) - 8
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text(verbatim: "GIMBAL").font(MonitorTheme.font(12, weight: .bold))
+                    Text(verbatim: "GIMBAL").font(MonitorTheme.font(14, weight: .bold))
                         .foregroundStyle(MonitorTheme.text)
                     Spacer()
                     Button { model.liveGimbalPanel = .none } label: { MonitorCloseMark(size: 28) }

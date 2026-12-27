@@ -602,7 +602,7 @@ where Host.ChromeSection == MonitorDisplayChrome.Section, Host.ChromeMode == Mon
     private var exposed: Bool { !covered && current(identity) }
     private var presentationAdmitted: Bool { exposed && !locked && editing == nil && session.interactive }
     private var admitted: Bool { presentationAdmitted && !readOnly }
-    private var admittedUnderLock: Bool { exposed && editing == nil && session.interactive && !readOnly }
+    private var admittedUnderLock: Bool { exposed && editing == nil && session.interactive && (locked || !readOnly) }
     private var transient: Bool {
         panel != nil || captureState.preview != nil || assist.configureTool != nil || referenceOptions
     }

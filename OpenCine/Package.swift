@@ -198,7 +198,7 @@ let package = Package(
         // NSException is called inside @try). Foundation, Metal and VideoToolbox only; empty
         // where they do not exist. Internal to OpenCineApple: no product, nothing else imports it.
         .target(name: "OpenCineAppleObjC"),
-        .testTarget(name: "OpenCineAppleTests", dependencies: ["OpenCineApple", "OpenCineAppleObjC", "OpenCineMedia"]),
+        .testTarget(name: "OpenCineAppleTests", dependencies: ["OpenCineApple", "OpenCineAppleObjC", "OpenCineMedia"], exclude: ["Fixtures"]),
 
         // MARK: UI
         // Presentation policy and native SwiftUI monitor screens. MonitorUI is iOS-only source

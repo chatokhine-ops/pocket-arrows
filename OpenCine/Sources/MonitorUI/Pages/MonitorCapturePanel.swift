@@ -104,8 +104,9 @@
                 let title = values?.title ?? self.title
                 let subtitle = values?.subtitle ?? self.subtitle
                 HStack(alignment: .center, spacing: 9) {
-                    Text(title).font(MonitorTheme.font(9, weight: .semibold))
-                        .tracking(1.8).foregroundStyle(MonitorTheme.edrText(gain: hdrGain))
+                    // The card's name is the largest text on it, above the names of its rows.
+                    Text(title).font(MonitorTheme.font(14, weight: .bold))
+                        .tracking(1.2).foregroundStyle(MonitorTheme.edrText(gain: hdrGain))
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                     // Only a reading stands beside the title. A second plain word looked like a tab
                     // the operator could switch to.

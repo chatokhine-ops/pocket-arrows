@@ -227,6 +227,66 @@
             #expect(runtime.decoderErrors == 0)
         }
 
+        /// The keyframe is long gone, as an hour into a concert: the last decoded picture opens the
+        /// new decoder, and what follows is the same picture as without the interruption.
+        @Test func theLastPictureGoesOnWithoutAKeyframe() async throws {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/camera-like-avc.h264")
+            let nals = Hevc.nalUnits([UInt8](try Data(contentsOf: url)))
+            var units: [[[UInt8]]] = [[]]
+            for nal in nals {
+                if Avc.isVCL(Avc.nalType(nal[0])), units.last?.contains(where: { Avc.isVCL(Avc.nalType($0[0])) }) == true {
+                    units.append([])
+                }
+                units[units.count - 1].append(nal)
+            }
+            try #require(units.count == 60)
+            func start() -> MonitorLiveVideoRuntime {
+                let runtime = MonitorLiveVideoRuntime()
+                runtime.demand = MonitorVideoDemand(decodedSource: true)
+                runtime.unlockHardwareDecoder()
+                return runtime
+            }
+            func feed(_ range: Range<Int>, to runtime: MonitorLiveVideoRuntime, shown: Bool = true) async throws {
+                for index in range {
+                    let output = runtime.nativeDecodeTotals.output
+                    #expect(runtime.decode(accessUnit: annexB(units[index]), source: runtime.sourceToken) == shown)
+                    if shown { try await waitUntil { runtime.nativeDecodeTotals.output > output } }
+                }
+            }
+            let control = start(), runtime = start()
+            defer { control.close(); runtime.close() }
+            try await feed(0..<60, to: control)
+            try await feed(0..<20, to: runtime)
+            for round in 0..<2 {
+                runtime.dropKeptUnits()
+                #expect(runtime.keepsPicture)
+                #expect(runtime.pauseForBackground())
+                try await feed(20 + round * 15..<30 + round * 15, to: runtime, shown: false)
+                #expect(runtime.resumeFromBackground())
+                try await waitUntil { !runtime.isReplaying }
+                try await feed(30 + round * 15..<35 + round * 15, to: runtime)
+                #expect(runtime.decoderErrors == 0 && !runtime.referenceRecoveryNeeded && !runtime.awaitingIDR)
+            }
+            try await feed(50..<60, to: runtime)
+            #expect(runtime.decoderErrors == 0)
+            try await waitUntil { runtime.lastDecodedBuffer != nil && control.lastDecodedBuffer != nil }
+            try await Task.sleep(for: .milliseconds(300))
+            let wanted = try luma(#require(control.lastDecodedBuffer)), got = try luma(#require(runtime.lastDecodedBuffer))
+            let worst = zip(wanted, got).map { abs(Int($0) - Int($1)) }.max() ?? 255
+            #expect(wanted.count == got.count && worst <= 1, "largest difference \(worst)")
+        }
+
+        private func luma(_ buffer: CVPixelBuffer) throws -> [UInt8] {
+            CVPixelBufferLockBaseAddress(buffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let base = try #require(CVPixelBufferGetBaseAddressOfPlane(buffer, 0)).assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0), width = CVPixelBufferGetWidthOfPlane(buffer, 0)
+            return (0..<CVPixelBufferGetHeightOfPlane(buffer, 0)).flatMap { y in
+                Array(UnsafeBufferPointer(start: base + y * stride, count: width))
+            }
+        }
+
         /// Pictures 0 to 3 decoded natively through the VT path the apps use for assists.
         private func establishedRuntime(_ gop: SyntheticHevcGOP) async throws
             -> MonitorLiveVideoRuntime
