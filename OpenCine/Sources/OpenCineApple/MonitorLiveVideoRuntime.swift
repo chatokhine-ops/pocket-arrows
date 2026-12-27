@@ -51,7 +51,7 @@ open class MonitorLiveVideoRuntime {
     /// The compressed pictures since the last random access. The camera sends one keyframe per
     /// session, and iOS ends the native decoder of an app that leaves the screen, so these units
     /// are the only way back to the picture without a new camera session.
-    private var keptUnits: [[UInt8]] = []
+    private var keptUnits: [(unit: [UInt8], afterLoss: Bool)] = []
     private var keptBytes = 0
     private var keptIntact = false
     /// The app is off the screen: pictures are kept, not decoded.
@@ -71,15 +71,18 @@ open class MonitorLiveVideoRuntime {
     }
     nonisolated private let lastPicture = OSAllocatedUnfairLock(uncheckedState: LastPicture())
     /// The compressed pictures from the last decoded one on, `sequence` once submitted.
-    private var tail: [(sequence: UInt64?, unit: [UInt8])] = []
+    private var tail: [(sequence: UInt64?, unit: [UInt8], afterLoss: Bool)] = []
     private var tailBytes = 0
     /// The replay from the keyframe fills the tail itself.
     private var replaysFromKeyframe = false
     /// About four minutes off the screen. They replay in about 5 s.
     package static let tailUnitLimit = 6000
     package static let tailByteLimit = 160 << 20
-    /// The decoder went on from a picture of ours: the camera's pictures are counted from it.
-    private var renumbering: AvcPictureSeed?
+    /// H.264: the numbers the decoder sees, without the holes of lost pictures.
+    private var numbering: AvcNumbering?
+    /// A picture was lost on the way just before the next one.
+    private var lossPending = false
+    private var losses = 0
     /// Whether the picture can come back without a new keyframe from the camera.
     public var keepsPicture: Bool { keptIntact || pictureSeed() != nil }
     /// Last accepted IRAP. Tells the source recovery policy an enable was already answered.
@@ -649,8 +652,12 @@ open class MonitorLiveVideoRuntime {
             avc
             ? slices.contains { !$0.isEmpty && Avc.nalType($0[0]) == Avc.idr }
             : slices.contains { !$0.isEmpty && Hevc.isIRAP(Hevc.nalType($0[0])) }
-        keep(accessUnit, hasIDR: hasIDR)
-        if !slices.isEmpty, replay == nil || !replaysFromKeyframe { keepTail(accessUnit, hasIDR: hasIDR) }
+        let afterLoss = lossPending && !slices.isEmpty
+        if !slices.isEmpty { lossPending = false }
+        keep(accessUnit, hasIDR: hasIDR, afterLoss: afterLoss)
+        if !slices.isEmpty, replay == nil || !replaysFromKeyframe {
+            keepTail(accessUnit, hasIDR: hasIDR, afterLoss: afterLoss)
+        }
         // Off the screen there is no decoder to feed; during a replay this unit waits its turn.
         if pausedForBackground || replay != nil { return false }
         if pendingParameterChangeEnable {
@@ -667,9 +674,9 @@ open class MonitorLiveVideoRuntime {
         guard
             !slices.isEmpty && (!awaitingIDR || hasIDR)
         else { return false }
-        if hasIDR { renumbering = nil }
-        guard let counted = renumbered(slices) else {
-            noteCompressedDiscontinuity()
+        if hasIDR { numbering = avc ? sps.flatMap { AvcNumbering(sps: $0) } : nil }
+        guard let counted = numbered(slices, afterLoss: afterLoss) else {
+            loseReferences()
             return false
         }
         guard let format = vt.format, let sample = vt.makeCompressedSample(counted, format: format),
@@ -724,7 +731,7 @@ open class MonitorLiveVideoRuntime {
         // Backpressure is not a failed layer. flush() here hitch-blacked a live GOP.
         guard displayLayer.isReadyForMoreMediaData else {
             // A dropped compressed frame is a missing reference, not backpressure only.
-            if hasSubmittedRandomAccess { noteCompressedDiscontinuity() }
+            if hasSubmittedRandomAccess { loseReferences() }
             return false
         }
         // A compressed frame skipped during the mirror hold left later P-frames
@@ -855,14 +862,14 @@ open class MonitorLiveVideoRuntime {
 
     // MARK: Off the screen and back
 
-    private func keep(_ unit: [UInt8], hasIDR: Bool) {
+    private func keep(_ unit: [UInt8], hasIDR: Bool, afterLoss: Bool) {
         if hasIDR {
             dropKeptUnits()
             keptIntact = true
             configuration.assists.journal("decoder: keyframe codec=\(liveCodec == .avc ? "avc" : "hevc") bytes=\(unit.count) offScreen=\(pausedForBackground ? 1 : 0)")
         }
         guard keptIntact else { return }
-        keptUnits.append(unit)
+        keptUnits.append((unit, afterLoss))
         keptBytes += unit.count
         guard replay == nil,
             keptUnits.count > Self.keptUnitLimit || keptBytes > Self.keptByteLimit
@@ -878,9 +885,9 @@ open class MonitorLiveVideoRuntime {
         keptIntact = false
     }
 
-    private func keepTail(_ unit: [UInt8], hasIDR: Bool) {
+    private func keepTail(_ unit: [UInt8], hasIDR: Bool, afterLoss: Bool) {
         if hasIDR { dropTail() }
-        tail.append((nil, unit))
+        tail.append((nil, unit, afterLoss))
         tailBytes += unit.count
         let shown = lastPicture.withLockUnchecked { $0.sequence }
         if replay == nil, shown > 0, let at = tail.firstIndex(where: { $0.sequence == shown }), at > 0 {
@@ -918,14 +925,9 @@ open class MonitorLiveVideoRuntime {
         return (seed, buffer, at)
     }
 
-    private func renumbered(_ slices: [[UInt8]]) -> [[UInt8]]? {
-        guard let renumbering else { return slices }
-        var out: [[UInt8]] = []
-        for slice in slices {
-            guard let next = renumbering.renumbered(slice) else { return nil }
-            out.append(next)
-        }
-        return out
+    private func numbered(_ slices: [[UInt8]], afterLoss: Bool) -> [[UInt8]]? {
+        guard numbering != nil else { return slices }
+        return numbering?.next(slices, afterLoss: afterLoss)
     }
 
     /// The decoded samples the way the stream has them: whole macroblocks, the stream's range.
@@ -988,7 +990,7 @@ open class MonitorLiveVideoRuntime {
             unit: .init(status: 0, nalTypes: [Avc.idr], accessUnitBytes: intra.count, irapAge: nil,
                 parameterSetChangeAge: nil, inputHz: 0))
         else { return false }
-        renumbering = seed
+        numbering = seed.numbering
         replaysFromKeyframe = false
         configuration.assists.journal("decoder: goes on from its last picture, \(tail.count - 1) since")
         replay = Task { @MainActor [weak self] in
@@ -1000,7 +1002,7 @@ open class MonitorLiveVideoRuntime {
                 let end = min(next + 24, self.tail.count)
                 while next < end {
                     let shows = self.tail.count - next <= 2
-                    guard self.replayUnit(self.tail[next].unit, shows: shows, source: source) else {
+                    guard self.replayUnit(self.tail[next].unit, afterLoss: self.tail[next].afterLoss, shows: shows, source: source) else {
                         return self.failReplay()
                     }
                     self.tail[next].sequence = self.submissionSequence
@@ -1060,7 +1062,7 @@ open class MonitorLiveVideoRuntime {
         let source = sourceToken
         let generation = vt.fence.generation
         lastIrapSubmission = submissionSequence
-        renumbering = nil
+        numbering = nil
         dropTail()
         replaysFromKeyframe = true
         replay = Task { @MainActor [weak self] in
@@ -1072,13 +1074,13 @@ open class MonitorLiveVideoRuntime {
                 let end = min(next + 24, self.keptUnits.count)
                 while next < end {
                     let shows = self.keptUnits.count - next <= 2
-                    guard self.replayUnit(self.keptUnits[next], shows: shows, source: source) else {
+                    guard self.replayUnit(self.keptUnits[next].unit, afterLoss: self.keptUnits[next].afterLoss, shows: shows, source: source) else {
                         return self.failReplay()
                     }
                     // Only what comes out of the decoder from here on can be gone on from.
                     if shows || !self.tail.isEmpty {
-                        self.tail.append((self.submissionSequence, self.keptUnits[next]))
-                        self.tailBytes += self.keptUnits[next].count
+                        self.tail.append((self.submissionSequence, self.keptUnits[next].unit, self.keptUnits[next].afterLoss))
+                        self.tailBytes += self.keptUnits[next].unit.count
                     }
                     next += 1
                 }
@@ -1093,11 +1095,11 @@ open class MonitorLiveVideoRuntime {
 
     private func failReplay() {
         configuration.assists.journal("decoder: replay of kept pictures failed")
-        noteCompressedDiscontinuity()
+        loseReferences()
         referenceRecoveryNeeded = true
     }
 
-    private func replayUnit(_ unit: [UInt8], shows: Bool, source: MonitorVideoSourceToken?) -> Bool {
+    private func replayUnit(_ unit: [UInt8], afterLoss: Bool, shows: Bool, source: MonitorVideoSourceToken?) -> Bool {
         let avc = liveCodec == .avc
         let slices = Hevc.nalUnits(unit).filter { nal in
             guard let first = nal.first else { return false }
@@ -1105,8 +1107,8 @@ open class MonitorLiveVideoRuntime {
         }
         // A unit of parameter sets alone carries no picture.
         guard !slices.isEmpty else { return true }
-        if avc, slices.contains(where: { Avc.nalType($0[0]) == Avc.idr }) { renumbering = nil }
-        guard let counted = renumbered(slices), let format = vt.format,
+        if avc, slices.contains(where: { Avc.nalType($0[0]) == Avc.idr }) { numbering = sps.flatMap { AvcNumbering(sps: $0) } }
+        guard let counted = numbered(slices, afterLoss: afterLoss), let format = vt.format,
             let sample = vt.makeCompressedSample(counted, format: format)
         else { return false }
         submissionSequence &+= 1
@@ -1137,7 +1139,8 @@ open class MonitorLiveVideoRuntime {
         guard sourceToken != nil else { return }
         dropKeptUnits()
         dropTail()
-        renumbering = nil
+        numbering = nil
+        lossPending = false
         pausedForBackground = false
         sourceLifetime.withLock { $0.advance() }
         invalidateVT()
@@ -1241,9 +1244,21 @@ open class MonitorLiveVideoRuntime {
         return true
     }
 
+    /// A picture was lost on the way. The Pocket 3 answers no request for a keyframe, so waiting
+    /// for one kept the screen still for 10 to 20 s after every lost picture (27 Dec 2026). An
+    /// H.264 picture goes on without it.
+    public func noteCompressedDiscontinuity() {
+        let goesOn = pausedForBackground || replay != nil
+            ? keepsPicture : hasSubmittedRandomAccess && !awaitingIDR && numbering != nil
+        guard liveCodec == .avc, goesOn else { return loseReferences() }
+        lossPending = true
+        losses += 1
+        configuration.assists.journal("decoder: a lost picture, goes on, total=\(losses)")
+    }
+
     /// Missing compressed references cannot be repaired by dropping another
     /// arbitrary frame. Retain the image and let the source recovery policy request an IRAP.
-    public func noteCompressedDiscontinuity() {
+    private func loseReferences() {
         dropKeptUnits()
         dropTail()
         referenceRecoveryNeeded = referenceRecoveryNeeded || hasSubmittedRandomAccess
@@ -1841,7 +1856,7 @@ open class MonitorLiveVideoRuntime {
     /// classify by NAL type if such a stream appears.
     private func noteNativeBadData(sequence: UInt64) {
         guard sequence > lastIrapSubmission else { return }
-        noteCompressedDiscontinuity()
+        loseReferences()
     }
 
     /// Both native failure paths retain the submitted source, decoder and reference sequence.

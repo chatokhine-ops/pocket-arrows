@@ -16,6 +16,8 @@ final class SoftAPVideoAssembler: Sendable {
         let accessUnits: [[UInt8]]
         let discontinuity: Bool
         let awaitingRandomAccess: Bool
+        /// H.264: the units a picture was lost just before.
+        var losses: Set<Int> = []
 
         /// A retained old IRAP can paint, but cannot repair missing references
         /// after it. A current IRAP suffix, conversely, restores those references.
@@ -26,7 +28,10 @@ final class SoftAPVideoAssembler: Sendable {
             onAccessUnit: ([UInt8]) -> Void
         ) {
             if discontinuity, !awaitingRandomAccess { onDiscontinuity() }
-            for accessUnit in accessUnits { onAccessUnit(accessUnit) }
+            for (index, accessUnit) in accessUnits.enumerated() {
+                if losses.contains(index) { onDiscontinuity() }
+                onAccessUnit(accessUnit)
+            }
             if discontinuity, awaitingRandomAccess { onDiscontinuity() }
         }
     }
@@ -62,6 +67,9 @@ final class SoftAPVideoAssembler: Sendable {
         var pending: [[UInt8]] = []
         var awaitingRandomAccess = false
         var discontinuity = false
+        /// H.264 goes on after a loss, so nothing after it is held back.
+        var losses: Set<Int> = []
+        var lossPending = false
         var incompleteSeen = 0
         var hopScheduled = false
         var pendingSince: TimeInterval?
@@ -95,8 +103,12 @@ final class SoftAPVideoAssembler: Sendable {
                 // Queued AUs completed before the gap and still decode; one may be
                 // the keyframe that repairs it. Only later dependants are lost.
                 state.incompleteSeen = state.depacketizer.droppedIncomplete
-                state.awaitingRandomAccess = true
-                state.discontinuity = true
+                if state.codec == .avc, !state.awaitingRandomAccess {
+                    state.lossPending = true
+                } else {
+                    state.awaitingRandomAccess = true
+                    state.discontinuity = true
+                }
             }
             if let au {
                 state.accessUnitTiming.note(at: now)
@@ -109,6 +121,8 @@ final class SoftAPVideoAssembler: Sendable {
                 if !state.awaitingRandomAccess
                     || LiveVideo.accessUnitCarriesKeyframe(au, codec: codec)
                 {
+                    if state.lossPending { state.losses.insert(state.pending.count) }
+                    state.lossPending = false
                     state.pending.append(au)
                 } else {
                     droppedPending += 1
@@ -120,9 +134,17 @@ final class SoftAPVideoAssembler: Sendable {
                     let lastIRAP = state.pending.lastIndex {
                         Self.hasRandomAccess($0, codec: codec)
                     }
-                    if let lastIRAP, state.pending.count - lastIRAP <= Self.pendingLimit {
+                    if codec == .avc, lastIRAP == nil, !state.awaitingRandomAccess {
+                        // The newest second stays; the picture goes on from there.
+                        let old = state.pending.count - Self.pendingLimit / 2
+                        droppedPending += old
+                        state.pending.removeFirst(old)
+                        state.losses = Set(state.losses.map { $0 - old }.filter { $0 > 0 } + [0])
+                    } else if let lastIRAP, state.pending.count - lastIRAP <= Self.pendingLimit {
                         droppedPending += lastIRAP
                         state.pending.removeFirst(lastIRAP)
+                        state.losses = Set(state.losses.map { $0 - lastIRAP }.filter { $0 > 0 })
+                        state.discontinuity = true
                     } else {
                         let retained = state.pending.last {
                             LiveVideo.accessUnitCarriesKeyframe($0, codec: codec)
@@ -130,8 +152,9 @@ final class SoftAPVideoAssembler: Sendable {
                         droppedPending += state.pending.count - (retained == nil ? 0 : 1)
                         state.pending = retained.map { [$0] } ?? []
                         state.awaitingRandomAccess = true
+                        state.losses = []
+                        state.discontinuity = true
                     }
-                    state.discontinuity = true
                 }
                 state.pendingDrops += droppedPending
                 state.pendingPeak = max(state.pendingPeak, state.pending.count)
@@ -168,12 +191,14 @@ final class SoftAPVideoAssembler: Sendable {
             state.pendingSince = nil
             let aus = state.pending
             let discontinuity = state.discontinuity
+            let losses = state.losses
+            state.losses = []
             state.discontinuity = false
             state.pending.removeAll(keepingCapacity: true)
             state.hopScheduled = false
             return Delivery(
                 accessUnits: aus, discontinuity: discontinuity,
-                awaitingRandomAccess: state.awaitingRandomAccess)
+                awaitingRandomAccess: state.awaitingRandomAccess, losses: losses)
         }
     }
 
@@ -281,6 +306,8 @@ final class SoftAPVideoAssembler: Sendable {
             $0.incompleteSeen = 0
             $0.awaitingRandomAccess = false
             $0.discontinuity = false
+            $0.losses = []
+            $0.lossPending = false
         }
     }
 }

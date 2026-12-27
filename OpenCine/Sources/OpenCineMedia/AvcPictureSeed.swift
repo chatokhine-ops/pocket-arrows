@@ -5,10 +5,8 @@ import Foundation
 /// under the camera's own parameter sets; the pictures that follow it get their numbers counted
 /// from it. Nil wherever the stream has something this does not know.
 public struct AvcPictureSeed: Sendable, Equatable {
-    private let sps: SPS
+    fileprivate let sps: SPS
     private let pps: PPS
-    private let spsBytes: [UInt8]
-    private let ppsBytes: [UInt8]
     /// Of the picture the decoder goes on from.
     private let frameNum: Int
     private let pocLsb: Int
@@ -26,28 +24,12 @@ public struct AvcPictureSeed: Sendable, Equatable {
         else { return nil }
         self.sps = sps
         self.pps = pps
-        spsBytes = spsNAL
-        ppsBytes = ppsNAL
         frameNum = header.frameNum
         pocLsb = header.pocLsb ?? 0
     }
 
-    public func matches(sps: [UInt8]?, pps: [UInt8]?) -> Bool { sps == spsBytes && pps == ppsBytes }
-
-    /// A slice of a later picture, counted from the seed. Nil when it cannot be read.
-    public func renumbered(_ nal: [UInt8]) -> [UInt8]? {
-        guard let first = nal.first, Avc.nalType(first) == Avc.nonIdr,
-            let header = SliceStart(nal, sps: sps)
-        else { return nil }
-        var bytes = header.rbsp
-        let frames = 1 << sps.frameNumBits
-        Self.put((header.frameNum - frameNum + frames) % frames, sps.frameNumBits, at: header.frameNumAt, in: &bytes)
-        if let lsb = header.pocLsb {
-            let span = 1 << sps.pocBits
-            Self.put((lsb - pocLsb + span) % span, sps.pocBits, at: header.pocAt, in: &bytes)
-        }
-        return Self.escaped(bytes)
-    }
+    /// The count of the pictures that follow the seed.
+    public var numbering: AvcNumbering { AvcNumbering(sps: sps, frame: frameNum, poc: pocLsb) }
 
     /// The seed picture as one IDR slice NAL. `luma` has width x height samples, `chroma` the two
     /// colors interleaved at half size each way (NV12), both without padding.
@@ -107,7 +89,7 @@ public struct AvcPictureSeed: Sendable, Equatable {
 
     // MARK: Bits
 
-    private static func put(_ value: Int, _ count: Int, at bit: Int, in bytes: inout [UInt8]) {
+    fileprivate static func put(_ value: Int, _ count: Int, at bit: Int, in bytes: inout [UInt8]) {
         for i in 0..<count {
             let at = bit + i, mask = UInt8(0x80 >> (at & 7))
             if value >> (count - 1 - i) & 1 == 1 { bytes[at >> 3] |= mask } else { bytes[at >> 3] &= ~mask }
@@ -193,7 +175,7 @@ public struct AvcPictureSeed: Sendable, Equatable {
 
     // MARK: Parameter sets and slice headers
 
-    private struct SPS: Equatable {
+    fileprivate struct SPS: Equatable, Sendable {
         var frameNumBits = 0
         var pocType = 0
         var pocBits = 0
@@ -254,7 +236,7 @@ public struct AvcPictureSeed: Sendable, Equatable {
         }
     }
 
-    private struct PPS: Equatable {
+    private struct PPS: Equatable, Sendable {
         var id = 0
         var cabac = false
         var pocPresent = false
@@ -283,8 +265,7 @@ public struct AvcPictureSeed: Sendable, Equatable {
         }
     }
 
-    private struct SliceStart {
-        let rbsp: [UInt8]
+    fileprivate struct SliceStart {
         let pps: Int
         let frameNum: Int
         let frameNumAt: Int
@@ -293,8 +274,8 @@ public struct AvcPictureSeed: Sendable, Equatable {
 
         init?(_ nal: [UInt8], sps: SPS) {
             guard let first = nal.first, [Avc.nonIdr, Avc.idr].contains(Avc.nalType(first)) else { return nil }
-            rbsp = AvcPictureSeed.unescaped(nal)
-            var r = BitReader(rbsp, from: 8)
+            // The numbers stand in the first bytes.
+            var r = BitReader(AvcPictureSeed.unescaped(Array(nal.prefix(64))), from: 8)
             _ = r.ue()
             _ = r.ue()
             pps = r.ue()
@@ -397,5 +378,59 @@ public struct AvcPictureSeed: Sendable, Equatable {
             [7, 9, 11, 12], [7, 9, 10, 12], [7, 8, 10, 11], [6, 8, 9, 11], [6, 7, 9, 10], [6, 7, 8, 9], [2, 2, 2, 2],
         ]
 
+    }
+}
+
+/// The numbers a decoder sees in the pictures it is given. They count on without a hole after a
+/// picture was lost on the way: the next one is then drawn over the last one received. The
+/// picture stays, with a small trace of the loss at most, instead of a wait for a keyframe.
+public struct AvcNumbering: Sendable, Equatable {
+    private let sps: AvcPictureSeed.SPS
+    private var frameBase: Int
+    private var pocBase: Int
+    private var last: Int
+    private var lastIsReference = true
+
+    /// From a keyframe on.
+    public init?(sps nal: [UInt8]) {
+        guard let sps = AvcPictureSeed.SPS(nal) else { return nil }
+        self.init(sps: sps, frame: 0, poc: 0)
+    }
+
+    fileprivate init(sps: AvcPictureSeed.SPS, frame: Int, poc: Int) {
+        self.sps = sps
+        frameBase = frame
+        pocBase = poc
+        last = frame
+    }
+
+    /// The slices of the next picture. Nil when they cannot be read.
+    public mutating func next(_ slices: [[UInt8]], afterLoss: Bool) -> [[UInt8]]? {
+        guard let first = slices.first, let head = AvcPictureSeed.SliceStart(first, sps: sps) else { return nil }
+        let frames = 1 << sps.frameNumBits
+        if Avc.nalType(first[0]) == Avc.idr {
+            self = AvcNumbering(sps: sps, frame: 0, poc: 0)
+            return slices
+        }
+        if afterLoss {
+            let expected = last + (lastIsReference ? 1 : 0)
+            frameBase = ((frameBase + head.frameNum - expected) % frames + frames) % frames
+        }
+        last = head.frameNum
+        lastIsReference = first[0] & 0x60 != 0
+        guard frameBase != 0 || pocBase != 0 else { return slices }
+        var out: [[UInt8]] = []
+        for slice in slices {
+            guard Avc.nalType(slice[0]) == Avc.nonIdr, let header = AvcPictureSeed.SliceStart(slice, sps: sps)
+            else { return nil }
+            var bytes = AvcPictureSeed.unescaped(slice)
+            AvcPictureSeed.put((header.frameNum - frameBase + frames) % frames, sps.frameNumBits, at: header.frameNumAt, in: &bytes)
+            if let lsb = header.pocLsb {
+                let span = 1 << sps.pocBits
+                AvcPictureSeed.put((lsb - pocBase + span) % span, sps.pocBits, at: header.pocAt, in: &bytes)
+            }
+            out.append(AvcPictureSeed.escaped(bytes))
+        }
+        return out
     }
 }

@@ -277,6 +277,44 @@
             #expect(wanted.count == got.count && worst <= 1, "largest difference \(worst)")
         }
 
+        /// Pictures lost on the way, on the screen and off it: the live view goes on at once.
+        @Test func aLostPictureDoesNotStopTheLiveView() async throws {
+            let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/camera-like-avc.h264")
+            var units: [[[UInt8]]] = [[]]
+            for nal in Hevc.nalUnits([UInt8](try Data(contentsOf: url))) {
+                if Avc.isVCL(Avc.nalType(nal[0])), units.last?.contains(where: { Avc.isVCL(Avc.nalType($0[0])) }) == true {
+                    units.append([])
+                }
+                units[units.count - 1].append(nal)
+            }
+            let runtime = MonitorLiveVideoRuntime()
+            runtime.demand = MonitorVideoDemand(decodedSource: true)
+            runtime.unlockHardwareDecoder()
+            defer { runtime.close() }
+            func feed(_ range: Range<Int>, shown: Bool = true) async throws {
+                for index in range {
+                    let output = runtime.nativeDecodeTotals.output
+                    #expect(runtime.decode(accessUnit: annexB(units[index]), source: runtime.sourceToken) == shown)
+                    if shown { try await waitUntil { runtime.nativeDecodeTotals.output > output } }
+                }
+            }
+            try await feed(0..<15)
+            runtime.noteCompressedDiscontinuity()
+            try await feed(17..<25)
+            #expect(runtime.decoderErrors == 0 && !runtime.awaitingIDR && !runtime.referenceRecoveryNeeded)
+            runtime.dropKeptUnits()
+            #expect(runtime.pauseForBackground())
+            try await feed(25..<30, shown: false)
+            runtime.noteCompressedDiscontinuity()
+            try await feed(33..<40, shown: false)
+            #expect(runtime.keepsPicture)
+            #expect(runtime.resumeFromBackground())
+            try await waitUntil { !runtime.isReplaying }
+            try await feed(40..<60)
+            #expect(runtime.decoderErrors == 0 && !runtime.awaitingIDR && !runtime.referenceRecoveryNeeded)
+        }
+
         private func luma(_ buffer: CVPixelBuffer) throws -> [UInt8] {
             CVPixelBufferLockBaseAddress(buffer, .readOnly)
             defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
