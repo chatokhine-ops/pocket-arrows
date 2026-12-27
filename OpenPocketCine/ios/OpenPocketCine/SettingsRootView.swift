@@ -63,7 +63,7 @@ struct SettingsRootView: View {
 
     private var configuration: MonitorOperatorSettingsConfiguration<MonitorLUTLooks> {
         let transfer = model.monitorTransfer ?? model.monitorColorMode.map(MonitorTransfer.init) ?? .rec709
-        return .init(safeArea: safeArea, phase: model.session.phase.label, isLive: model.isLive,
+        return .init(safeArea: safeArea, phase: model.isLive ? "via \(connectedVia)" : model.session.phase.label, isLive: model.isLive,
             sharingSubtitle: MonitorSettingsCopy.sharingSubtitle(app: "Mimono"),
             close: closeSettings,
             disconnect: {
@@ -98,11 +98,23 @@ struct SettingsRootView: View {
 
     private func feedback() { OperatorSettingsHaptics.selection(enabled: model.hapticsEnabled) }
 
+    private var connectedVia: String {
+        switch model.session.connectionSetup {
+        case .cameraWiFi: "Camera Wi-Fi"
+        case .wifi: "Shared Wi-Fi"
+        case .phoneHotspot: "iPhone Hotspot"
+        }
+    }
+    private var networkName: String? {
+        let name = model.session.connectionSetup == .cameraWiFi ? model.session.joinedSSID : model.session.stationSSID
+        return name.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     private var link: MonitorSettingsLinkSource {
-        .init(transport: model.isLive ? "BLE + Wi-Fi active" : "Not connected",
-            transportHelp: SettingsHelpCopy.currentTransport, phase: model.session.phase.label,
-            phaseHelp: "Where the BLE → Wi-Fi → datalink handshake is right now.", network: model.session.joinedSSID.flatMap { $0.isEmpty ? nil : $0 },
-            networkHelp: "SSID joined for this session. The password stays in the iOS Keychain on this phone.",
+        .init(transport: model.isLive ? connectedVia : "Not connected",
+            transportHelp: "How this camera is connected now.", phase: model.session.phase.label,
+            phaseHelp: "Where the BLE → Wi-Fi → datalink handshake is right now.", network: networkName,
+            networkHelp: "The network that carries the picture now.",
             signalBars: model.session.liveSignalBars, saved: model.savedCameras.map { camera in
                 let network = camera.lastSSID
                 return .init(id: camera.id, name: camera.displayName,

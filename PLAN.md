@@ -100,6 +100,8 @@ Confirmed on the camera: the picture is back at once after another app; the reco
 22. Clips over 4 GB showed no size: the camera gives 0 in the short field and the size in a 64-bit one. 1.5.7.
 23. Every card's name is larger (14 pt) than the names of its rows (9 pt). His wish, 1.5.7.
 24. Confirmed by him on 1.5.6: the sun stands still in Manual and the arrow moves, time left fits, one white link sign with four steps, REC top middle in landscape, one SHUTTER row with 1/50 lit, no TINT row, row names of one size.
+25. Settings, Link: "Connected via" says Camera Wi-Fi, Shared Wi-Fi or iPhone Hotspot in large type, with the network's name; the panel on every settings tab says it too. His wish, 1.5.7. His rule: the link must not drop with either, in another app, with the window closed or the phone asleep.
+26. The iPhone Hotspot setup connected his camera for the first time (1.5.6), after Maximize Compatibility; a short exit from Mimono still ends in reconnecting there.
 From now on collect changes and build when he says so.
 Export to Photos works: confirmed 26 Dec 2026.
 WIND and DIRECTION lit at once: confirmed 26 Dec 2026.

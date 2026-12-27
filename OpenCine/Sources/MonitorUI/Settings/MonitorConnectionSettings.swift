@@ -19,14 +19,16 @@ public struct MonitorConnectionSettings: View {
 
     public var body: some View {
         MonitorSettingsRowCard(title: localized("Connection")) {
-            MonitorSettingsInlineRow(title: localized("Current Transport"), help: transportHelp, showTopDivider: false) {
-                MonitorSettingsValueText(value: transport)
+            MonitorSettingsInlineRow(title: "Connected via", help: transportHelp, showTopDivider: false) {
+                // The one thing this card is opened for: it stands out from the other values.
+                Text(verbatim: transport).font(MonitorTheme.font(15, weight: .bold))
+                    .foregroundStyle(MonitorTheme.text).lineLimit(1).minimumScaleFactor(0.7)
             }
             MonitorSettingsInlineRow(title: localized("Phase"), help: phaseHelp) {
                 MonitorSettingsValueText(value: phase)
             }
             if let network {
-                MonitorSettingsInlineRow(title: localized("Camera Wi-Fi"), help: networkHelp) {
+                MonitorSettingsInlineRow(title: "Network name", help: networkHelp) {
                     MonitorSettingsValueText(value: network)
                 }
             }
