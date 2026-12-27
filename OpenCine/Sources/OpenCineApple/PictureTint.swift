@@ -6,6 +6,17 @@
         public let luma: Double
         /// Mean Cb minus mean Cr: larger is bluer, smaller is warmer.
         public let blueness: Double
+        /// Mean Cb plus mean Cr: larger is pinker, smaller is greener. The Pocket 3 has no setting
+        /// for it; the journal keeps it.
+        public let pinkness: Double
+
+        /// The mean of several pictures: noise and small movements weigh less.
+        public static func mean(_ values: [Self]) -> Self? {
+            guard !values.isEmpty else { return nil }
+            let n = Double(values.count)
+            return .init(luma: values.reduce(0) { $0 + $1.luma } / n, blueness: values.reduce(0) { $0 + $1.blueness } / n,
+                pinkness: values.reduce(0) { $0 + $1.pinkness } / n)
+        }
 
         /// Another framing or another light cannot be compared.
         public func sameScene(as other: Self) -> Bool { abs(luma - other.luma) < 12 }
@@ -36,7 +47,8 @@
                 }
             }
             guard count > 200 else { return nil }
-            return .init(luma: Double(luma) / Double(count), blueness: Double(blue - red) / Double(count))
+            return .init(luma: Double(luma) / Double(count), blueness: Double(blue - red) / Double(count),
+                pinkness: Double(blue + red) / Double(count))
         }
     }
 #endif

@@ -2216,47 +2216,69 @@ final class CameraSession {
 
     var canLockAutoWhiteBalance: Bool { WhiteBalance.lockingAuto(status) != nil }
 
-    /// The Kelvin a Pocket 3 reports in Auto lies below the one that gives the same picture in
-    /// Custom: 4000 K reported looked like 5000 K. Each lock measures the ratio again.
-    private static let autoKelvinScaleKey = "WhiteBalance.autoScale.v1"
-    private var autoKelvinScale: Double {
-        guard connectedCamera?.model.isPocket3 == true else { return 1 }
-        let saved = UserDefaults.standard.double(forKey: Self.autoKelvinScaleKey)
-        return (0.7...1.6).contains(saved) ? saved : 1.25
+    /// The Custom Kelvin found for each light so far, by the Kelvin the camera reported in Auto.
+    private static let autoKelvinTableKey = "WhiteBalance.autoTable.v1"
+    private var autoKelvinTable: AutoKelvinTable {
+        get {
+            let saved = UserDefaults.standard.dictionary(forKey: Self.autoKelvinTableKey) as? [String: Int] ?? [:]
+            return AutoKelvinTable(learned: Dictionary(uniqueKeysWithValues: saved.compactMap { key, value in
+                Int(key).map { ($0, value) }
+            }))
+        }
+        set {
+            UserDefaults.standard.set(Dictionary(uniqueKeysWithValues: newValue.learned.map { (String($0.key), $0.value) }),
+                forKey: Self.autoKelvinTableKey)
+        }
     }
 
     /// The Custom Kelvin that looks like Auto now.
     var autoWhiteBalanceEstimate: Int? {
         guard let wb = WhiteBalance.lockingAuto(status) else { return nil }
-        return WhiteBalance.snappedKelvin(Int((Double(wb.kelvin) * autoKelvinScale).rounded()))
+        guard connectedCamera?.model.isPocket3 == true else { return WhiteBalance.snappedKelvin(wb.kelvin) }
+        return WhiteBalance.snappedKelvin(autoKelvinTable.custom(for: wb.kelvin))
     }
 
     /// Holds the color Auto has now. The camera has no lock of its own, so this sets Custom, then
     /// compares the picture before and after and corrects the Kelvin until they agree.
     func lockAutoWhiteBalance() {
-        guard autoWhiteBalanceLock == nil, let reported = WhiteBalance.lockingAuto(status),
+        guard autoWhiteBalanceLock == nil, whiteBalanceMatch == nil, let reported = WhiteBalance.lockingAuto(status),
             let first = autoWhiteBalanceEstimate else { return }
-        let before = PictureTint.measure(decoder.backdropSource)
-        guard pinWhiteBalance(kelvin: first, tint: reported.tint) else { return }
-        whiteBalanceMatch?.cancel()
-        guard let before else { return }
         whiteBalanceMatch = Task { @MainActor [weak self] in
+            defer { self?.whiteBalanceMatch = nil }
+            let before = await self?.pictureTint()
+            guard let self, self.autoWhiteBalanceLock == nil, self.status.whiteBalance?.mode == .auto,
+                self.pinWhiteBalance(kelvin: first, tint: reported.tint), let before else { return }
             var match = WhiteBalanceMatch(start: first)
-            for _ in 0..<5 {
-                do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
-                guard let self, self.autoWhiteBalanceLock?.kelvin == match.kelvin, self.phase == .live,
-                    let now = PictureTint.measure(self.decoder.backdropSource), now.sameScene(as: before) else { return }
+            while true {
+                do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+                guard self.autoWhiteBalanceLock?.kelvin == match.kelvin, self.phase == .live,
+                    let now = await self.pictureTint(), now.sameScene(as: before) else {
+                    ControlLiveLog.line("wb: lock stays at \(match.kelvin)K, the scene or the setting changed")
+                    return
+                }
                 let difference = now.blueness - before.blueness
-                ControlLiveLog.line("wb: lock \(match.kelvin)K reported=\(reported.kelvin)K difference=\(String(format: "%.2f", difference))")
-                guard let next = match.next(difference: difference) else {
-                    if match.settled {
-                        UserDefaults.standard.set(Double(match.kelvin) / Double(reported.kelvin), forKey: Self.autoKelvinScaleKey)
+                ControlLiveLog.line("wb: lock \(match.kelvin)K reported=\(reported.kelvin)K difference=\(String(format: "%.2f", difference)) pink=\(String(format: "%.2f", now.pinkness - before.pinkness))")
+                let next = match.next(difference: difference)
+                if let next, !self.pinWhiteBalance(kelvin: next, tint: reported.tint) { return }
+                if match.isFinished {
+                    // Only a good match teaches: a moved camera or a changed light does not.
+                    if let best = match.best, abs(best.difference) <= 2 {
+                        self.autoKelvinTable.learn(reported: reported.kelvin, custom: best.kelvin)
                     }
                     return
                 }
-                guard self.pinWhiteBalance(kelvin: next, tint: reported.tint) else { return }
             }
         }
+    }
+
+    /// The mean color of the live picture over a fifth of a second.
+    private func pictureTint() async -> PictureTint? {
+        var values: [PictureTint] = []
+        for _ in 0..<5 {
+            if let value = PictureTint.measure(decoder.backdropSource) { values.append(value) }
+            try? await Task.sleep(for: .milliseconds(45))
+        }
+        return PictureTint.mean(values)
     }
 
     @discardableResult
@@ -2289,6 +2311,7 @@ final class CameraSession {
 
     private func setWhiteBalanceAuto(tint: Int?, suppliedAdmission admission: DJICommandAdmission?, onStage: (@MainActor (ControlWireEvent) -> Void)?) {
         guard admission?.admits(commandOwner) ?? true else { onStage?(.notSent); return }
+        whiteBalanceMatch?.cancel()
         autoWhiteBalanceLock = nil
         let next = min(max(tint ?? whiteBalanceDisplayStatus.whiteBalanceTint ?? 0, -100), 100)
         fireWhiteBalance(.auto(tint: next), onStage: onStage, admission: admission)
